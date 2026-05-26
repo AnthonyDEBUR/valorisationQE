@@ -731,6 +731,7 @@ new_ref_oeb<- tryCatch(
 # LISTE DES METABOLITES
 # Extraire les ids des deux tableaux
 id_metabolites <- unlist(stringr::str_split(new_ref_oeb$has_metabolite, "\\|"))
+id_metabolites <- id_metabolites <- gsub(" ", "", id_metabolites)
 
 new_ref_oeb<-
   new_ref_oeb%>%
@@ -750,7 +751,6 @@ liste_phytos<-new_ref_oeb%>%
  # On exclu de la liste des métabolites les substances qui sont également des phytos (ex. 2,4-D) 
   liste_metabolites<-liste_metabolites%>%
   subset(!(id%in%liste_phytos$id))
-  
   
 liste_metabolites_non_pertinents<-liste_metabolites%>%
   subset(dw_pertinence_status=="Non pertinent")%>%
