@@ -19,5 +19,10 @@ Useful links:
 \author{
 \strong{Maintainer}: Anthony DE BURGHRAVE \email{anthony.deburghrave@eaux-et-vilaine.bzh}
 
+Authors:
+\itemize{
+  \item Anthony DE BURGHRAVE \email{anthony.deburghrave@eaux-et-vilaine.bzh}
+}
+
 }
 \keyword{internal}
