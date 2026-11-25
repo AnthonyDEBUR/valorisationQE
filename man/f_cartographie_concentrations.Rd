@@ -2,7 +2,7 @@
 % Please edit documentation in R/f_cartographie_concentrations.R
 \name{f_cartographie_concentrations}
 \alias{f_cartographie_concentrations}
-\title{f_cartographie_concentrations}
+\title{Cartographier les concentrations de polluants par station}
 \usage{
 f_cartographie_concentrations(
   fond_carte,
@@ -30,86 +30,107 @@ f_cartographie_concentrations(
 )
 }
 \arguments{
-\item{fond_carte}{Objet \code{ggplot} représentant la carte de fond, par exemple
-généré avec la fonction f_fond_de_carte}
+\item{fond_carte}{Un objet \code{ggplot} servant de fond de carte (par exemple un
+fond raster en coordonnées géographiques \code{EPSG:4326}).}
 
-\item{shp_staq}{Objet sf contenant les points de suivis à afficher. Seuls les
-points dont le code SANDRE est présent dans data_carte seront affichés.}
+\item{shp_staq}{Un objet \code{sf} contenant la géométrie des stations de suivi.}
 
-\item{data_carte}{Data frame contenant les données de prélèvement, incluant
-les colonnes de date de prélèvement, de code SANDRE des stations et la
-colonne de valeurs à cartographier.}
+\item{data_carte}{Un \code{data.frame} contenant les valeurs mesurées par station.}
 
-\item{col_stations}{Nom de la colonne contenant les codes sandre des stations
-de mesure à afficher (par défaut \code{"CdStationMesureEauxSurface"}). Si ce nom
-de colonne est différent pour shp_staq et data_carte alors col_station
-est un vecteur dont la première valeur est le nom de la colonne de shp_staq
-et la deuxième celle de data_carte}
+\item{col_stations}{Chaîne de caractères ou vecteur de deux chaînes précisant
+le nom de la colonne identifiant les stations : \code{c(col_shp, col_data)}. Si une
+seule chaîne est fournie, le même nom est utilisé dans \code{shp_staq} et
+\code{data_carte}. Par défaut \code{"CdStationMesureEauxSurface"}.}
 
-\item{col_valeurs}{Nom de la colonne contenant les valeurs de concentration à
-utiliser (par défaut \code{"RsAna"}).}
+\item{col_valeurs}{Nom de la colonne numérique contenant les concentrations dans
+\code{data_carte}. Par défaut \code{"RsAna"}.}
 
-\item{titre}{Titre principal de la carte (par défaut \code{"Bilan des concentrations en pesticides"}).}
+\item{titre}{Titre principal de la carte. Par défaut
+\code{"Bilan des concentrations en pesticides"}.}
 
-\item{sous_titre}{Sous-titre de la carte.}
+\item{sous_titre}{Sous-titre de la carte. Par défaut \code{"Date de la campagne"}.}
 
-\item{breaks}{Vecteur numérique définissant les seuils de classes de
-concentration (par défaut \code{c(0, 0.5, 2, Inf)}).}
+\item{breaks}{Vecteur numérique des bornes de classes (de longueur au moins 2).
+Par défaut \code{c(0, 0.5, 2, Inf)}.}
 
-\item{values}{Vecteur de couleurs correspondant aux classes de concentration
-(par défaut \code{c("cyan", "yellow", "red")}).}
+\item{values}{Vecteur de couleurs associées à chaque classe, de longueur
+\code{length(breaks) - 1}. Par défaut \code{c("cyan", "yellow", "red")}.}
 
-\item{pts_size}{Taille des points représentant les stations (par défaut \code{6}).}
+\item{pts_size}{Taille des points représentant les stations. Par défaut \code{6}.}
 
-\item{text_size}{Taille du texte des étiquettes (par défaut \code{5}).}
+\item{text_size}{Taille de base du texte des étiquettes (mise à l'échelle
+automatiquement pour \code{ggplot2::geom_label_repel()}). Par défaut \code{5}.}
 
-\item{unite}{Unité des concentrations affichée dans la légende et les
-étiquettes (par défaut \code{"µg/L"}).}
+\item{unite}{Unité de mesure affichée dans la légende et les étiquettes.
+Par défaut \code{"µg/L"}.}
 
-\item{nom_legende}{Titre de la légende des couleurs (par
-défaut \code{"Concentrations"}).}
+\item{nom_legende}{Titre de la légende des classes. Par défaut
+\code{"Concentrations"}.}
 
-\item{nb_decimal_text}{Nombre de décimales à afficher dans les étiquettes
-(par défaut \code{1}).}
+\item{nb_decimal_text}{Nombre de décimales affichées sur les étiquettes de
+concentration. Par défaut \code{1}.}
 
-\item{label.size}{taille de l'étiquette (défaut = 0.25). Voir geom_text_repel
-du package ggrepel
-(par défaut \code{1}).}
+\item{label.size}{Épaisseur de la bordure des étiquettes. Par défaut \code{0.25}.}
 
-\item{box.padding}{Marge autour de l'étiquette (par défaut 0.35) Voir
-geom_text_repel du package ggrepel}
+\item{box.padding}{Espacement autour des boîtes d'étiquettes passé à
+\code{ggrepel::geom_label_repel()}. Par défaut \code{0.35}.}
 
-\item{point.padding}{Marge autour de l'étiquette (par défaut 0.3) Voir
-geom_text_repel du package ggrepel}
+\item{point.padding}{Espacement autour des points passé à
+\code{ggrepel::geom_label_repel()}. Par défaut \code{0.3}.}
 
-\item{segment.color}{Couleur du segment liant les points à leurs étiquettes.
-grey50 par défaut. Voir geom_text_repel du package ggrepel}
+\item{segment.color}{Couleur des segments reliant les stations à leurs
+étiquettes. Par défaut \code{"grey50"}.}
 
-\item{segment.size}{épaisseur du segment des étiquettes (défaut 0.5)}
+\item{segment.size}{Épaisseur des segments de liaison. Par défaut \code{0.5}.}
 
-\item{min.segment.length}{Longueur mini entre un point et son étiquette
-(par défaut 0) Voir geom_text_repel du package ggrepel}
+\item{min.segment.length}{Longueur minimale des segments passée à
+\code{ggrepel::geom_label_repel()}. Par défaut \code{0}.}
 
-\item{max.overlaps}{Nombre maximum de chevauchement d'étiquettes
-(par défaut 15) Voir geom_text_repel du package ggrepel}
+\item{max.overlaps}{Nombre maximal de chevauchements tolérés passé à
+\code{ggrepel::geom_label_repel()}. Par défaut \code{15}.}
 
-\item{force_pull}{force qui attire vers le point l'étiquette
-(par défaut 0.5) Voir geom_text_repel du package ggrepel}
+\item{force_pull}{Force d'attraction vers le point d'origine passée à
+\code{ggrepel::geom_label_repel()}. Par défaut \code{0.5}.}
 }
 \value{
-Un objet \code{ggplot} représentant la carte des concentrations avec
-légende, points colorés selon les classes, et étiquettes.
+Un objet \code{ggplot} prêt à être affiché avec \code{print()} ou exporté avec
+\code{ggplot2::ggsave()}.
 }
 \description{
-Génère une carte des concentrations en polluants
+Génère une carte thématique des concentrations (par exemple en pesticides)
+à partir d'un fond de carte (\code{ggplot}), d'une couche spatiale de stations (\code{sf})
+et d'un tableau de mesures (\code{data.frame}). Les étiquettes sont placées avec
+\code{ggrepel::geom_label_repel()} pour limiter les chevauchements, et toutes les
+classes définies par \code{breaks} restent visibles dans la légende même lorsqu'une
+classe est vide sur la période sélectionnée.
 }
 \details{
-Cette fonction permet de représenter spatialement les concentrations en
-polluants mesurées lors d'une campagne de prélèvements, en utilisant une
-carte de fond et des données géolocalisées. Les concentrations sont classées
-selon des seuils définis et affichées avec une légende personnalisée.
+Les géométries de stations sont jointes aux données via une jointure interne
+(\code{dplyr::inner_join()}) après conversion des identifiants en \code{character},
+puis reprojetées en \code{EPSG:4326} pour s'aligner avec un fond de carte en
+degrés décimaux.
 }
 \examples{
+\dontrun{
+carte_2025 <- f_cartographie_concentrations(
+  fond_carte = fond_carte,
+  shp_staq = stations_sf,
+  data_carte = subset(somme_pesticides_annuelle, annee == 2025),
+  col_stations = c("stm_cdstationmesureauxsurface", "CdStationMesureEauxSurface"),
+  col_valeurs = "max_pesticides",
+  titre = "Maximum de pesticides et métabolites pertinents mesurés",
+  sous_titre = "",
+  breaks = c(0, 0.5, 2, Inf),
+  values = c("cyan", "yellow", "red"),
+  pts_size = 6,
+  text_size = 4,
+  unite = "µg/L",
+  nom_legende = "Concentrations",
+  nb_decimal_text = 1
+)
+print(carte_2025)
+}
+
 
 library(sf)
 library(dplyr)

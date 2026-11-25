@@ -1,0 +1,87 @@
+---
+title: "Préparation de zonageNO3"
+output: html_document
+editor_options:
+  chunk_output_type: console
+---
+
+```{r development-setup, eval=FALSE}
+# À exécuter ponctuellement pour déclarer les dépendances
+usethis::use_package("sf", type = "Suggests")
+```
+
+## Préparation des données `zonageNO3`
+
+Ce jeu de données correspond au zonage nitrates du **SAGE 2015 (disposition 87)**, structuré en 3 niveaux d'effort (`niv_effort` : `1`, `2`, `3`) avec géométries `POLYGON` (`sfc_GEOMETRY`).
+
+```{r development-zonageNO3, eval=FALSE}
+# 1. Charger la couche source (à adapter selon votre fichier brut)
+zonageNO3 <- sf::st_read("data-raw/zonage_no3_sage2015.gpkg", quiet = TRUE) |>
+  dplyr::mutate(niv_effort = as.integer(niv_effort)) |>
+  dplyr::select(niv_effort, geom) |>
+  sf::st_make_valid()
+
+objectifs<-data.frame(zone=c(1,2,3),
+                      objectif=c(40,40,35))
+
+zonageNO3<-left_join(zonageNO3,
+                     objectifs,
+                     by=c("niv_effort"="zone"))
+
+
+zonageNO3 <- zonageNO3 |>
+  sf::st_simplify(preserveTopology = TRUE, dTolerance = 400) |> # simplification de la geometrie
+  sf::st_make_valid()
+
+# Optionnel : vérifier le CRS (ex. RGF93 / Lambert-93 -> EPSG:2154)
+sf::st_crs(zonageNO3)
+
+# 2. Enregistrer l'objet dans data/zonageNO3.rda
+usethis::use_data(zonageNO3, overwrite = TRUE, compress = "xz")
+```
+
+## Documentation du jeu de données
+
+```{r function-zonageNO3}
+#' Zonage nitrates du SAGE 2015 (disposition 87)
+#'
+#' Couche spatiale des zones d'action définies par la disposition 87 du SAGE
+#' (2015), réparties en trois niveaux d'effort (`niv_effort` de 1 à 3) :
+#' * **Niveau 3** (objectif 40 mg/l, percentile 90) : Oust amont, Lié, Oust moyen
+#' * **Niveau 2** (objectif 40 mg/l, percentile 90) : Claie, Ninian, Yvel, Seiche, Semnon
+#' * **Niveau 1** (objectif 35 mg/l, percentile 90) : Meu, Ille et Illet, Chevré,
+#'   Vilaine Amont, Vilaine médiane, Flume, Chère, Don, Isac, Vilaine aval, Arz,
+#'   Oust aval, Aff, Estuaire
+#'
+#' @format Un objet [sf::st_sf] de 3 lignes et 2 variables :
+#' \describe{
+#'   \item{niv_effort}{Entier (`integer`) indiquant le niveau d'effort (1, 2 ou 3).}
+#'   \item{geom}{Géométrie spatiale (`sfc_GEOMETRY` de type `POLYGON`).}
+#' }
+#' @source SAGE Vilaine (2015), disposition 87.
+"zonageNO3"
+```
+
+## Tests unitaires
+
+```{r tests-zonageNO3}
+test_that("zonageNO3 est un objet sf valide", {
+  expect_s3_class(zonageNO3, "sf")
+  expect_equal(nrow(zonageNO3), 3L)
+  expect_named(zonageNO3, c("niv_effort", "geom"))
+  expect_type(zonageNO3$niv_effort, "integer")
+  expect_setequal(zonageNO3$niv_effort, 1:3)
+  expect_true(all(sf::st_is_valid(zonageNO3)))
+})
+```
+
+## Inflation du package
+
+```{r development-inflate, eval=FALSE}
+fusen::inflate(
+  flat_file = "dev/data_zonage_no3_sage2015.Rmd",
+  vignette_name = NA,
+  open_vignette = FALSE,
+  check = TRUE
+)
+```

@@ -1,0 +1,1356 @@
+---
+title: "flat_f_calcul_etat_physicochim.Rmd empty"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r development, include=FALSE}
+library(testthat)
+```
+
+```{r development-load}
+# Load already included functions if relevant
+pkgload::load_all(export_all = FALSE)
+```
+
+
+# f_calculer_percentiles_dce
+
+```{r function-f_calculer_percentiles_dce}
+#' Calcul des percentiles DCE
+#'
+#' @param analyses Table analytique Naiades.
+#' @param annee_fin Année de référence.
+#' @param fenetre Fenêtre glissante.
+#' @param resultat Colonne contenant les résultats.
+#'
+#' @return Tibble.
+#'
+#' @export
+f_calculer_percentiles_dce <- function(
+    analyses,
+    annee_fin,
+    fenetre = 3,
+    resultat = "RsAna"
+) {
+
+  if (nrow(analyses) == 0) {
+
+    return(
+      tibble::tibble()
+    )
+
+  }
+
+  annee_debut <- annee_fin - fenetre + 1
+
+  analyses <- analyses |>
+    dplyr::mutate(
+      annee = lubridate::year(DatePrel)
+    ) |>
+    dplyr::filter(
+      annee >= annee_debut,
+      annee <= annee_fin
+    )
+
+  if (nrow(analyses) == 0) {
+
+    return(
+      tibble::tibble()
+    )
+
+  }
+
+  analyses |>
+    dplyr::group_by(
+      CdStationMesureEauxSurface,
+      CdParametre
+    ) |>
+    dplyr::summarise(
+      P10 = if (
+        all(is.na(.data[[resultat]]))
+      ) {
+        NA_real_
+      } else {
+        percentile_dce(
+          .data[[resultat]],
+          type = 0.1,
+          na.rm = TRUE
+        )
+      },
+      P90 = if (
+        all(is.na(.data[[resultat]]))
+      ) {
+        NA_real_
+      } else {
+        percentile_dce(
+          .data[[resultat]],
+          type = 0.9,
+          na.rm = TRUE
+        )
+      },
+      .groups = "drop"
+    ) |>
+    tidyr::pivot_longer(
+      c(P10, P90),
+      names_to = "percentile",
+      values_to = "valeur"
+    )
+
+}
+
+
+```
+  
+
+# f_evaluer_parametres_physicochimie
+    
+
+Changements par rapport à la version précédente :
+
+- la spécificité n'est plus une colonne unique `SPECIFICITE` du référentiel stations
+  mais provient de `f_adapter_referentiel_stations()` (par station × paramètre × percentile) ;
+- le percentile est utilisé dans la recherche des seuils : le pH (1302) porte à la
+  fois les seuils du pH min (P10) et du pH max (P90) sous le même code, qui étaient
+  mélangés ;
+- les bornes suivent `TYPE_BORNE` (la limite appartient à la classe la moins bonne :
+  O2 = 8 mg/L est « Bon », conformément à `]6 ; 8]`), alors que
+  `f_rechercher_seuil_etat()` appliquait toujours `>= seuil_min` et `< seuil_max` ;
+- la recherche de classe est faite par jointure (vectorisée) plutôt que par un
+  `pmap` qui filtre 180 000 lignes à chaque appel ;
+- les paramètres écartés sont conservés dans le détail (`exclu = TRUE`, classe `NA`)
+  et n'entrent pas dans l'agrégation.
+
+```{r function-f_evaluer_parametres_physicochimie}
+#' Evaluation des paramètres physicochimiques DCE
+#'
+#' @param analyses Table analytique.
+#' @param referentiel_stations Référentiel stations (une ligne par station).
+#' @param annee_fin Année d'évaluation.
+#' @param fenetre Fenêtre glissante.
+#' @param col_refstation_stations Nom de la colonne avec les codes stations dans
+#'   le référentiel stations.
+#' @param referentiel Référentiel d'évaluation de l'état écologique.
+#' @param etat,sous_etat Filtres sur `ETAT` et `SOUS_ETAT` du référentiel
+#'   d'évaluation.
+#' @param nom_seuil Si renseigné, ne conserve que les seuils de cet arrêté
+#'   (colonne `NOM_SEUIL`, ex. `"AM. 25/01/2010"`).
+#'
+#' @return Tibble : une ligne par station x paramètre x percentile, avec la valeur
+#'   du percentile, la spécificité retenue, `exclu`, `classe` et `score`.
+#'
+#' @importFrom rlang .data
+#' @export
+f_evaluer_parametres_physicochimie <- function(
+    analyses,
+    referentiel_stations,
+    annee_fin,
+    fenetre = 3,
+    col_refstation_stations = "STATIONS_TEXT",
+    referentiel = referentiel_etat_ecologique,
+    etat = "Ecologique",
+    sous_etat = "PC",
+    nom_seuil = NULL
+) {
+
+  percentiles <- f_calculer_percentiles_dce(
+    analyses = analyses,
+    annee_fin = annee_fin,
+    fenetre = fenetre
+  )
+
+  if (nrow(percentiles) == 0) {
+
+    return(
+      tibble::tibble()
+    )
+
+  }
+
+  percentiles <- percentiles |>
+    dplyr::mutate(CdParametre = as.character(.data$CdParametre))
+
+  deja_adapte <- all(
+    c("CdStationMesureEauxSurface", "CdParametre", "percentile",
+      "SPECIFICITE", "exclu") %in% names(referentiel_stations)
+  )
+
+  if (deja_adapte) {
+
+    stations_adaptees <- referentiel_stations |>
+      dplyr::mutate(CdParametre = as.character(.data$CdParametre)) |>
+      dplyr::filter(
+        .data$CdStationMesureEauxSurface %in%
+          unique(percentiles$CdStationMesureEauxSurface)
+      )
+
+  } else {
+
+    stations_adaptees <- f_adapter_referentiel_stations(
+      referentiel_stations = referentiel_stations,
+      referentiel = referentiel,
+      col_station = col_refstation_stations,
+      stations = unique(percentiles$CdStationMesureEauxSurface),
+      etat = etat,
+      sous_etat = sous_etat
+    )
+
+  }
+
+  # Libellés des paramètres : une seule ligne par paramètre x percentile.
+  # (parametres_etat_ecologique contient une ligne par spécificité : la joindre
+  # telle quelle dupliquerait les résultats pour toutes les spécificités.)
+  descriptif_parametres <- referentiel |>
+    dplyr::filter(
+      .data$ETAT %in% etat,
+      .data$SOUS_ETAT %in% sous_etat
+    ) |>
+    dplyr::mutate(CdParametre = as.character(.data$CdParametre)) |>
+    dplyr::select(
+      "CdParametre",
+      "percentile",
+      dplyr::any_of(c("NOM", "ELEMENT_QUALITE", "PARAMETRE"))
+    ) |>
+    dplyr::distinct(CdParametre, percentile, .keep_all = TRUE)
+
+  resultat <- percentiles |>
+    dplyr::inner_join(
+      stations_adaptees,
+      by = c("CdStationMesureEauxSurface", "CdParametre", "percentile")
+    ) |>
+    dplyr::semi_join(
+      parametres_etat_ecologique |>
+        dplyr::distinct(CdParametre, percentile),
+      by = c("CdParametre", "percentile")
+    ) |>
+    dplyr::left_join(
+      descriptif_parametres,
+      by = c("CdParametre", "percentile")
+    ) |>
+    dplyr::mutate(.id = dplyr::row_number())
+
+  seuils <- referentiel |>
+    dplyr::filter(
+      .data$ETAT %in% etat,
+      .data$SOUS_ETAT %in% sous_etat
+    ) |>
+    dplyr::mutate(CdParametre = as.character(.data$CdParametre))
+
+  if (!is.null(nom_seuil)) {
+    seuils <- seuils |>
+      dplyr::filter(.data$NOM_SEUIL %in% nom_seuil)
+  }
+
+  seuils <- seuils |>
+    dplyr::select(
+      "CdParametre", "percentile", "SPECIFICITE",
+      "seuil_min", "seuil_max", "TYPE_BORNE", "classe", "score"
+    )
+
+  classes <- resultat |>
+    dplyr::filter(
+      !.data$exclu,
+      !is.na(.data$valeur),
+      !is.na(.data$SPECIFICITE)
+    ) |>
+    dplyr::select(
+      ".id", "CdParametre", "percentile", "SPECIFICITE", "valeur"
+    ) |>
+    dplyr::inner_join(
+      seuils,
+      by = c("CdParametre", "percentile", "SPECIFICITE"),
+      relationship = "many-to-many"
+    ) |>
+    dplyr::mutate(
+      borne_inf_exclue = dplyr::coalesce(
+        .data$TYPE_BORNE == "BORNE_INF_INCLUE",
+        FALSE
+      ),
+      dans_classe = dplyr::if_else(
+        .data$borne_inf_exclue,
+        .data$valeur > .data$seuil_min & .data$valeur <= .data$seuil_max,
+        .data$valeur >= .data$seuil_min & .data$valeur < .data$seuil_max
+      )
+    ) |>
+    dplyr::filter(.data$dans_classe)
+
+  if (anyDuplicated(classes$.id) > 0) {
+    warning(
+      "Plusieurs classes trouv\u00e9es pour une m\u00eame valeur (seuils en double dans le ",
+      "r\u00e9f\u00e9rentiel ?) : la premi\u00e8re est conserv\u00e9e. ",
+      "Utiliser l'argument nom_seuil pour s\u00e9lectionner un arr\u00eat\u00e9.",
+      call. = FALSE
+    )
+  }
+
+  classes <- classes |>
+    dplyr::group_by(.data$.id) |>
+    dplyr::slice(1) |>
+    dplyr::ungroup() |>
+    dplyr::select(".id", "classe", "score")
+
+  resultat |>
+    dplyr::left_join(classes, by = ".id") |>
+    dplyr::select(-".id")
+
+}
+```
+  
+# f_agreger_etat_physicochimique
+
+```{r function-f_agreger_etat_physicochimique}
+#' Agrège l'état physicochimique
+#'
+#' @param resultat_parametres Résultat détaillé.
+#'
+#' @return Tibble.
+#'
+#' @export
+f_agreger_etat_physicochimique <- function(
+    resultat_parametres
+) {
+
+  if (nrow(resultat_parametres) == 0) {
+
+    return(
+      tibble::tibble()
+    )
+
+  }
+
+  resultat_parametres |>
+    dplyr::group_by(
+      CdStationMesureEauxSurface
+    ) |>
+    dplyr::summarise(
+      score = max(
+        score,
+        na.rm = TRUE
+      ),
+      .groups = "drop"
+    ) |>
+    dplyr::mutate(
+      etat_physicochimique =
+        dplyr::case_when(
+          score == 1 ~ "Très bon",
+          score == 2 ~ "Bon",
+          score == 3 ~ "Moyen",
+          score == 4 ~ "Médiocre",
+          score == 5 ~ "Mauvais",
+          TRUE ~ NA_character_
+        )
+    )
+
+}
+```
+  
+# f_evaluer_etat_physicochimique
+    
+
+```{r function-f_evaluer_etat_physicochimique}
+#' Evaluation de l'état physicochimique DCE
+#'
+#' @param analyses Table analytique.
+#' @param referentiel_stations Référentiel stations.
+#' @param annee_fin Année évaluée.
+#' @param fenetre Fenêtre glissante.
+#' @param stations Vecteur de codes stations à évaluer (colonne
+#'   `CdStationMesureEauxSurface` de `analyses`). `NULL` : toutes les stations
+#'   présentes dans `analyses`.
+#'
+#' @return Liste.
+#'
+#' @export
+f_evaluer_etat_physicochimique <- function(
+    analyses,
+    referentiel_stations,
+    annee_fin,
+    fenetre = 3,
+    stations = NULL
+) {
+
+  if (!is.null(stations)) {
+
+    analyses <- analyses |>
+      dplyr::filter(
+        CdStationMesureEauxSurface %in% stations
+      )
+
+  }
+
+  parametres <- f_evaluer_parametres_physicochimie(
+    analyses = analyses,
+    referentiel_stations = referentiel_stations,
+    annee_fin = annee_fin,
+    fenetre = fenetre
+  )
+
+  etat_global <- f_agreger_etat_physicochimique(
+    parametres
+  )
+
+  list(
+    parametres = parametres,
+    etat_global = etat_global
+  )
+
+}
+```
+  
+```{r test}
+test_that("tous les paramètres disposent d'un seuil", {
+
+  param_sans_seuil <- parametres_etat_ecologique |>
+    anti_join(
+      referentiel_etat_ecologique,
+      by = "CdParametre"
+    )
+
+  expect_equal(
+    nrow(param_sans_seuil),
+    0
+  )
+
+})
+```
+
+
+# f_adapter_referentiel_stations
+    
+Le référentiel stations AELB décrit chaque station sur **une seule ligne**, avec
+un indicateur par spécificité (`EXCEPT_O2`, `EXCEPT_FROID`, `EXCEPT_ACID`,
+`EXCEPT_MO`, `EXCEPT_TOURB`, `EXCEPT_CHAUD`, `DOMAINE`, `TYPEFR_CONSOLIDE`…).
+Le référentiel d'évaluation (`referentiel_etat_ecologique`) fonctionne à
+l'inverse : pour un paramètre et un percentile, il propose **plusieurs jeux de
+seuils** (`SPECIFICITE`), chacun étant applicable lorsque la/les condition(s)
+décrites dans `Type_exception` / `Valeur_exception` sont remplies par la station.
+
+Une station peut cumuler plusieurs spécificités (ex. froide **et** acide), mais
+chacune ne concerne que certains paramètres (froid → NH4+, acide → pH, O2 pauvre →
+O2 dissous et saturation…). La spécificité doit donc être résolue **par
+station × paramètre × percentile**, et non par station.
+  
+```{r function-f_adapter_referentiel_stations}
+#' Adapte le référentiel stations AELB au référentiel d'évaluation de l'état écologique
+#'
+#' Pour chaque station, chaque paramètre et chaque percentile du référentiel
+#' d'évaluation, détermine le jeu de seuils (`SPECIFICITE`) à utiliser et indique
+#' si le paramètre doit être écarté de l'évaluation (cas particuliers de
+#' l'annexe « Paramètres physico-chimiques généraux » du guide REEE).
+#'
+#' @details
+#' **Principe.** Chaque ligne du référentiel d'évaluation porte une condition :
+#' `Type_exception` liste les colonnes du référentiel stations à tester
+#' (séparées par une virgule, ex. `"EXCEPT_CHAUD, DOMAINE"`) et `Valeur_exception`
+#' la valeur attendue pour chacune, dans le même ordre (ex. `"non, Salmonicole"`).
+#' Un jeu de seuils est *applicable* à une station si **toutes** ses conditions
+#' sont vérifiées (comparaison insensible à la casse et aux espaces). Une ligne
+#' sans `Type_exception` (`NA`) est applicable à toutes les stations.
+#'
+#' **Choix du jeu de seuils.** Parmi les jeux applicables d'un même
+#' station × paramètre × percentile, on retient le plus spécifique, c'est-à-dire
+#' celui qui compte le plus de conditions différentes de `"non"` : le cas
+#' particulier (`EXCEPT_O2 = "oui"`) l'emporte donc sur le cas général
+#' (`EXCEPT_O2 = "non"`). Si plusieurs jeux différents restent à égalité, le
+#' premier par ordre alphabétique est retenu, `specificite_ambigue` vaut `TRUE`
+#' et un avertissement est émis.
+#'
+#' **Valeurs manquantes.** Pour les colonnes `EXCEPT_*`, `SURF_SUP_*` et
+#' `ALTI_SUP_*`, une valeur `NA` est interprétée comme `"non"` (absence de
+#' spécificité). Pour les autres colonnes (`DOMAINE`, `TYPEFR_CONSOLIDE`,
+#' `statut`…), `NA` ne vérifie aucune condition.
+#'
+#' **Colonnes dérivées.** Si elles ne figurent pas dans le référentiel stations :
+#' `SURF_SUP_10000KM2` est calculée depuis `SURF_TOT_STA_KM2` (> 10 000 km²) et
+#' `ALTI_SUP_500m` depuis `ALTITUDE` (> 500 m). Toute autre colonne exigée par le
+#' référentiel d'évaluation mais absente des stations (ex. `statut`) est créée
+#' avec des `NA` et un avertissement est émis.
+#'
+#' **Eaux intermédiaires.** Le guide recommande d'utiliser, pour la température,
+#' les limites des eaux salmonicoles pour le domaine « intermédiaire » : si le
+#' référentiel d'évaluation n'a pas de seuils propres à ce domaine, il est
+#' assimilé à « salmonicole ».
+#'
+#' **Paramètres écartés** (si `appliquer_exclusions = TRUE`) :
+#' \itemize{
+#'   \item carbone organique dissous (1841) : cours d'eau naturellement riches
+#'   en matières organiques ou de zones de tourbières (`EXCEPT_MO` ou
+#'   `EXCEPT_TOURB` = « oui ») ;
+#'   \item température (1301) : cours d'eau de température naturellement élevée
+#'   (`EXCEPT_CHAUD` = « oui »).
+#' }
+#'
+#' **Non géré.** Les cours d'eau « naturellement alcalins » (pH max.) n'ont pas
+#' d'indicateur dans le référentiel stations AELB : ils sont évalués avec les
+#' seuils du cas général.
+#'
+#' @param referentiel_stations Référentiel stations (une ligne par station).
+#' @param referentiel Référentiel d'évaluation de l'état écologique, contenant
+#'   au moins `CdParametre`, `percentile`, `SPECIFICITE`, `Type_exception`,
+#'   `Valeur_exception`, `ETAT` et `SOUS_ETAT`.
+#' @param col_station Nom de la colonne des codes station du référentiel stations.
+#' @param stations Vecteur de codes station à traiter (`NULL` : toutes).
+#' @param etat,sous_etat Filtres sur les colonnes `ETAT` et `SOUS_ETAT` du
+#'   référentiel d'évaluation.
+#' @param appliquer_exclusions Écarter les paramètres non pris en compte pour
+#'   certains cas particuliers (voir Details).
+#'
+#' @return Tibble avec une ligne par station × paramètre × percentile :
+#'   `CdStationMesureEauxSurface`, `CdParametre`, `percentile`, `SPECIFICITE`
+#'   (`NA` si aucun jeu de seuils applicable), `exclu`, `motif_exclusion`,
+#'   `specificite_ambigue`.
+#'
+#' @importFrom rlang .data
+#' @export
+f_adapter_referentiel_stations <- function(
+    referentiel_stations,
+    referentiel = referentiel_etat_ecologique,
+    col_station = "STATIONS_TEXT",
+    stations = NULL,
+    etat = "Ecologique",
+    sous_etat = "PC",
+    appliquer_exclusions = TRUE
+) {
+
+  # 1. Conditions portées par le référentiel d'évaluation ----------------------
+
+  decouper <- function(x) lapply(strsplit(x, "[,;]"), trimws)
+
+  conditions <- referentiel |>
+    dplyr::filter(
+      .data$ETAT %in% etat,
+      .data$SOUS_ETAT %in% sous_etat
+    ) |>
+    dplyr::mutate(CdParametre = as.character(.data$CdParametre)) |>
+    dplyr::select(
+      "CdParametre", "percentile", "SPECIFICITE",
+      "Type_exception", "Valeur_exception"
+    ) |>
+    dplyr::distinct()
+
+  if (nrow(conditions) == 0) {
+    stop(
+      "Aucune ligne du r\u00e9f\u00e9rentiel d'\u00e9valuation pour ETAT = ",
+      paste(etat, collapse = "/"), " et SOUS_ETAT = ",
+      paste(sous_etat, collapse = "/"), ".",
+      call. = FALSE
+    )
+  }
+
+  conditions <- conditions |>
+    dplyr::mutate(
+      id_groupe = dplyr::row_number(),
+      type_l = decouper(.data$Type_exception),
+      val_l = decouper(.data$Valeur_exception),
+      n_cond = dplyr::if_else(
+        is.na(.data$Type_exception) | trimws(.data$Type_exception) == "",
+        0L,
+        lengths(.data$type_l)
+      )
+    )
+
+  incoherentes <- conditions$n_cond > 0 &
+    lengths(conditions$val_l) != conditions$n_cond
+
+  if (any(incoherentes)) {
+    stop(
+      "Type_exception et Valeur_exception n'ont pas le m\u00eame nombre d'\u00e9l\u00e9ments ",
+      "pour :\n",
+      paste0(
+        "  ", conditions$Type_exception[incoherentes], " | ",
+        conditions$Valeur_exception[incoherentes],
+        collapse = "\n"
+      ),
+      call. = FALSE
+    )
+  }
+
+  conditions$n_specifique <- vapply(
+    seq_len(nrow(conditions)),
+    function(i) {
+      if (conditions$n_cond[i] == 0) {
+        0L
+      } else {
+        v <- tolower(conditions$val_l[[i]])
+        as.integer(sum(!is.na(v) & v != "non"))
+      }
+    },
+    integer(1)
+  )
+
+  cond_long <- conditions |>
+    dplyr::filter(.data$n_cond > 0) |>
+    dplyr::select("id_groupe", "type_l", "val_l") |>
+    tidyr::unnest(c("type_l", "val_l")) |>
+    dplyr::rename(Type = "type_l", Val = "val_l") |>
+    dplyr::mutate(Val = tolower(.data$Val))
+
+  types <- unique(cond_long$Type)
+
+  # 2. Référentiel stations ----------------------------------------------------
+
+  if (!col_station %in% names(referentiel_stations)) {
+    stop(
+      "Colonne '", col_station, "' absente du r\u00e9f\u00e9rentiel stations. ",
+      "S'agit-il d'un r\u00e9f\u00e9rentiel d\u00e9j\u00e0 adapt\u00e9 ?",
+      call. = FALSE
+    )
+  }
+
+  st <- as.data.frame(referentiel_stations)
+  st$CdStationMesureEauxSurface <- as.character(st[[col_station]])
+
+  if (!is.null(stations)) {
+    st <- st[st$CdStationMesureEauxSurface %in% stations, , drop = FALSE]
+  }
+
+  st <- st[!duplicated(st$CdStationMesureEauxSurface), , drop = FALSE]
+
+  if (nrow(st) == 0) {
+    return(tibble::tibble())
+  }
+
+  # colonnes dérivées
+  if (!"SURF_SUP_10000KM2" %in% names(st) && "SURF_TOT_STA_KM2" %in% names(st)) {
+    st$SURF_SUP_10000KM2 <- ifelse(st$SURF_TOT_STA_KM2 > 10000, "oui", "non")
+  }
+
+  if (!"ALTI_SUP_500m" %in% names(st) && "ALTITUDE" %in% names(st)) {
+    st$ALTI_SUP_500m <- ifelse(st$ALTITUDE > 500, "oui", "non")
+  }
+
+  # eaux intermédiaires -> salmonicole si pas de seuils dédiés
+  if ("DOMAINE" %in% names(st) &&
+      !any(grepl("^interm", cond_long$Val[cond_long$Type == "DOMAINE"]))) {
+    st$DOMAINE <- ifelse(
+      grepl("^interm", tolower(trimws(as.character(st$DOMAINE)))),
+      "salmonicole",
+      as.character(st$DOMAINE)
+    )
+  }
+
+  manquantes <- setdiff(types, names(st))
+
+  if (length(manquantes) > 0) {
+    warning(
+      "Colonnes absentes du r\u00e9f\u00e9rentiel stations (conditions non \u00e9valuables, ",
+      "valeurs NA) : ", paste(manquantes, collapse = ", "),
+      call. = FALSE
+    )
+    for (col in manquantes) st[[col]] <- NA_character_
+  }
+
+  # 3. Jeux de seuils applicables à chaque station -----------------------------
+
+  groupes_sans_condition <- tidyr::crossing(
+    CdStationMesureEauxSurface = st$CdStationMesureEauxSurface,
+    id_groupe = conditions$id_groupe[conditions$n_cond == 0]
+  )
+
+  groupes_avec_condition <- tibble::tibble(
+    CdStationMesureEauxSurface = character(),
+    id_groupe = integer()
+  )
+
+  if (length(types) > 0) {
+
+    binaires <- grepl("^(EXCEPT_|SURF_SUP_|ALTI_SUP_)", types)
+
+    stations_long <- tibble::as_tibble(st[, c("CdStationMesureEauxSurface", types), drop = FALSE]) |>
+      dplyr::mutate(dplyr::across(dplyr::all_of(types), as.character)) |>
+      tidyr::pivot_longer(
+        cols = dplyr::all_of(types),
+        names_to = "Type",
+        values_to = "valeur_station"
+      ) |>
+      dplyr::mutate(
+        valeur_station = tolower(trimws(.data$valeur_station)),
+        valeur_station = dplyr::if_else(
+          is.na(.data$valeur_station) & .data$Type %in% types[binaires],
+          "non",
+          .data$valeur_station
+        )
+      )
+
+    groupes_avec_condition <- stations_long |>
+      dplyr::inner_join(
+        cond_long,
+        by = "Type",
+        relationship = "many-to-many"
+      ) |>
+      dplyr::mutate(
+        verifie = dplyr::coalesce(.data$valeur_station == .data$Val, FALSE)
+      ) |>
+      dplyr::group_by(.data$CdStationMesureEauxSurface, .data$id_groupe) |>
+      dplyr::summarise(ok = all(.data$verifie), .groups = "drop") |>
+      dplyr::filter(.data$ok) |>
+      dplyr::select("CdStationMesureEauxSurface", "id_groupe")
+
+  }
+
+  # 4. Choix du jeu le plus spécifique par station x paramètre x percentile ---
+
+  retenus <- dplyr::bind_rows(groupes_avec_condition, groupes_sans_condition) |>
+    dplyr::inner_join(
+      conditions |>
+        dplyr::select(
+          "id_groupe", "CdParametre", "percentile", "SPECIFICITE", "n_specifique"
+        ),
+      by = "id_groupe"
+    ) |>
+    dplyr::group_by(
+      .data$CdStationMesureEauxSurface,
+      .data$CdParametre,
+      .data$percentile
+    ) |>
+    dplyr::filter(.data$n_specifique == max(.data$n_specifique)) |>
+    dplyr::summarise(
+      specificite_ambigue = dplyr::n_distinct(.data$SPECIFICITE) > 1,
+      SPECIFICITE = sort(unique(.data$SPECIFICITE))[1],
+      .groups = "drop"
+    )
+
+  # 5. Grille complète + exclusions -------------------------------------------
+
+  est_oui <- function(col) {
+    if (col %in% names(st)) {
+      tolower(trimws(as.character(st[[col]]))) %in% "oui"
+    } else {
+      rep(FALSE, nrow(st))
+    }
+  }
+
+  exclusions_station <- tibble::tibble(
+    CdStationMesureEauxSurface = st$CdStationMesureEauxSurface,
+    exclure_cod = est_oui("EXCEPT_MO") | est_oui("EXCEPT_TOURB"),
+    exclure_temperature = est_oui("EXCEPT_CHAUD")
+  )
+
+  resultat <- tidyr::crossing(
+    CdStationMesureEauxSurface = st$CdStationMesureEauxSurface,
+    conditions |>
+      dplyr::select("CdParametre", "percentile") |>
+      dplyr::distinct()
+  ) |>
+    dplyr::left_join(
+      retenus,
+      by = c("CdStationMesureEauxSurface", "CdParametre", "percentile")
+    ) |>
+    dplyr::left_join(
+      exclusions_station,
+      by = "CdStationMesureEauxSurface"
+    ) |>
+    dplyr::mutate(
+      specificite_ambigue = dplyr::coalesce(.data$specificite_ambigue, FALSE),
+      motif_exclusion = dplyr::case_when(
+        !appliquer_exclusions ~ NA_character_,
+        .data$CdParametre == "1841" & .data$exclure_cod ~
+          "COD non pris en compte (cours d'eau riche en MO ou tourbi\u00e8re)",
+        .data$CdParametre == "1301" & .data$exclure_temperature ~
+          "Temp\u00e9rature non prise en compte (cours d'eau naturellement chaud)",
+        TRUE ~ NA_character_
+      ),
+      exclu = !is.na(.data$motif_exclusion)
+    ) |>
+    dplyr::select(
+      "CdStationMesureEauxSurface",
+      "CdParametre",
+      "percentile",
+      "SPECIFICITE",
+      "exclu",
+      "motif_exclusion",
+      "specificite_ambigue"
+    )
+
+  # 6. Contrôles ---------------------------------------------------------------
+
+  n_sans_seuil <- sum(is.na(resultat$SPECIFICITE) & !resultat$exclu)
+
+  if (n_sans_seuil > 0) {
+    warning(
+      n_sans_seuil, " combinaison(s) station x param\u00e8tre sans jeu de seuils ",
+      "applicable (SPECIFICITE = NA). V\u00e9rifier la correspondance entre ",
+      "Type_exception/Valeur_exception et le r\u00e9f\u00e9rentiel stations.",
+      call. = FALSE
+    )
+  }
+
+  n_ambigu <- sum(resultat$specificite_ambigue)
+
+  if (n_ambigu > 0) {
+    warning(
+      n_ambigu, " combinaison(s) station x param\u00e8tre avec plusieurs jeux de ",
+      "seuils \u00e9quivalents (voir colonne specificite_ambigue).",
+      call. = FALSE
+    )
+  }
+
+  resultat
+
+}
+```
+
+```{r example-f_adapter_referentiel_stations}
+# Mini référentiel d'évaluation et mini référentiel stations
+ref_eval <- tibble::tribble(
+  ~CdParametre, ~percentile, ~SPECIFICITE,  ~Type_exception,            ~Valeur_exception,   ~ETAT,        ~SOUS_ETAT,
+  "1311",       "P10",       "CAS_GENERAL", "EXCEPT_O2",                "non",               "Ecologique", "PC",
+  "1311",       "P10",       "O2_PAUVRE",   "EXCEPT_O2",                "oui",               "Ecologique", "PC",
+  "1841",       "P90",       "CAS_GENERAL", "EXCEPT_MO, EXCEPT_TOURB",  "non, non",          "Ecologique", "PC",
+  "1301",       "P90",       "SALMONICOLE", "EXCEPT_CHAUD, DOMAINE",   "non, Salmonicole",  "Ecologique", "PC",
+  "1301",       "P90",       "CYPRINICOLE", "EXCEPT_CHAUD, DOMAINE",   "non, Cyprinicole",  "Ecologique", "PC",
+  "1340",       "P90",       "CAS_GENERAL", NA,                         NA,                  "Ecologique", "PC"
+)
+
+ref_sta <- tibble::tibble(
+  STATIONS_TEXT = c("04000002", "04000003"),
+  DOMAINE       = c("Salmonicole", "Cyprinicole"),
+  EXCEPT_O2     = c("non", "oui"),
+  EXCEPT_MO     = c("non", "non"),
+  EXCEPT_TOURB  = c("non", "oui"),
+  EXCEPT_CHAUD  = c("non", "non")
+)
+
+f_adapter_referentiel_stations(ref_sta, referentiel = ref_eval)
+```
+
+```{r tests-f_adapter_referentiel_stations}
+test_that("f_adapter_referentiel_stations résout la spécificité par paramètre", {
+
+  ref_eval <- tibble::tribble(
+    ~CdParametre, ~percentile, ~SPECIFICITE,  ~Type_exception,            ~Valeur_exception,   ~ETAT,        ~SOUS_ETAT,
+    "1311",       "P10",       "CAS_GENERAL", "EXCEPT_O2",                "non",               "Ecologique", "PC",
+    "1311",       "P10",       "O2_PAUVRE",   "EXCEPT_O2",                "oui",               "Ecologique", "PC",
+    "1841",       "P90",       "CAS_GENERAL", "EXCEPT_MO, EXCEPT_TOURB",  "non, non",          "Ecologique", "PC",
+    "1301",       "P90",       "SALMONICOLE", "EXCEPT_CHAUD, DOMAINE",   "non, Salmonicole",  "Ecologique", "PC",
+    "1301",       "P90",       "CYPRINICOLE", "EXCEPT_CHAUD, DOMAINE",   "non, Cyprinicole",  "Ecologique", "PC",
+    "1340",       "P90",       "CAS_GENERAL", NA,                         NA,                  "Ecologique", "PC"
+  )
+
+  ref_sta <- tibble::tibble(
+    STATIONS_TEXT = c("S1", "S2", "S3"),
+    DOMAINE       = c("Salmonicole", "Cyprinicole", "Intermédiaire"),
+    EXCEPT_O2     = c("non", "oui", NA),
+    EXCEPT_MO     = c("non", "non", "non"),
+    EXCEPT_TOURB  = c("non", "oui", "non"),
+    EXCEPT_CHAUD  = c("non", "non", "non")
+  )
+
+  res <- f_adapter_referentiel_stations(ref_sta, referentiel = ref_eval)
+
+  get_spec <- function(station, param) {
+    res$SPECIFICITE[res$CdStationMesureEauxSurface == station & res$CdParametre == param]
+  }
+
+  get_exclu <- function(station, param) {
+    res$exclu[res$CdStationMesureEauxSurface == station & res$CdParametre == param]
+  }
+
+  # le cas particulier l'emporte sur le cas général
+  expect_equal(get_spec("S1", "1311"), "CAS_GENERAL")
+  expect_equal(get_spec("S2", "1311"), "O2_PAUVRE")
+  # NA sur une colonne EXCEPT_* = absence d'exception
+  expect_equal(get_spec("S3", "1311"), "CAS_GENERAL")
+
+  # domaine, avec assimilation de l'intermédiaire au salmonicole
+  expect_equal(get_spec("S1", "1301"), "SALMONICOLE")
+  expect_equal(get_spec("S2", "1301"), "CYPRINICOLE")
+  expect_equal(get_spec("S3", "1301"), "SALMONICOLE")
+
+  # paramètre sans condition
+  expect_true(all(res$SPECIFICITE[res$CdParametre == "1340"] == "CAS_GENERAL"))
+
+  # exclusion du COD (tourbière) uniquement pour S2
+  expect_equal(
+    c(get_exclu("S1", "1841"), get_exclu("S2", "1841"), get_exclu("S3", "1841")),
+    c(FALSE, TRUE, FALSE)
+  )
+
+  # une ligne par station x paramètre x percentile
+  expect_equal(nrow(res), 3 * 4)
+  expect_false(any(res$specificite_ambigue))
+
+})
+
+test_that("f_adapter_referentiel_stations signale les incohérences", {
+
+  ref_eval <- tibble::tribble(
+    ~CdParametre, ~percentile, ~SPECIFICITE,  ~Type_exception,           ~Valeur_exception, ~ETAT,        ~SOUS_ETAT,
+    "1301",       "P90",       "SALMONICOLE", "EXCEPT_CHAUD, DOMAINE",  "non",             "Ecologique", "PC"
+  )
+
+  ref_sta <- tibble::tibble(
+    STATIONS_TEXT = "S1", DOMAINE = "Salmonicole", EXCEPT_CHAUD = "non"
+  )
+
+  expect_error(
+    f_adapter_referentiel_stations(ref_sta, referentiel = ref_eval),
+    "pas le m"
+  )
+
+  # colonne exigée mais absente des stations -> avertissement
+  ref_eval2 <- tibble::tribble(
+    ~CdParametre, ~percentile, ~SPECIFICITE,  ~Type_exception, ~Valeur_exception, ~ETAT,        ~SOUS_ETAT,
+    "1302",       "P10",       "CAS_GENERAL", "EXCEPT_ACID",   "non",             "Ecologique", "PC"
+  )
+
+  expect_warning(
+    f_adapter_referentiel_stations(ref_sta, referentiel = ref_eval2),
+    "Colonnes absentes"
+  )
+
+})
+```
+
+# f_cartographie_classes
+    
+
+  
+```{r function-f_cartographie_classes}
+#' Cartographie des données qualitatives (facteurs / classes d'état) par station
+#'
+#' Représente sur un fond de carte `ggplot2` des données catégorielles (`factor`
+#' ou chaîne de caractères) associées à des stations géographiques (`sf`), avec
+#' un contour noir autour de chaque point et des étiquettes repoussées
+#' affichant uniquement le code station.
+#'
+#' @param fond_carte Objet `ggplot` servant de fond de carte.
+#' @param shp_staq Objet `sf` contenant la géométrie des stations de mesure.
+#' @param data_carte `data.frame` (ou `tibble`) contenant les données à
+#'   cartographier.
+#' @param col_stations Chaîne de caractères de longueur 1 ou 2 indiquant le nom
+#'   de la colonne identifiant les stations. Si longueur 1, le même nom est
+#'   utilisé dans `shp_staq` et `data_carte`. Si longueur 2,
+#'   `col_stations[1]` correspond à `shp_staq` et `col_stations[2]` à
+#'   `data_carte`. Par défaut `"CdStationMesureEauxSurface"`.
+#' @param col_valeurs Chaîne de caractères indiquant le nom de la colonne
+#'   qualitative dans `data_carte`. Par défaut `"ClasseEtat"`.
+#' @param titre Titre principal de la carte.
+#' @param sous_titre Sous-titre de la carte (par exemple la date ou la campagne).
+#' @param levels Vecteur de caractères définissant l'ordre des modalités de la
+#'   classe. Si `NULL` et que `data_carte[[col_valeurs]]` est un `factor`, ses
+#'   niveaux existants sont repris. Par défaut
+#'   `c("Très bon", "Bon", "Moyen", "Médiocre", "Mauvais")`.
+#' @param values Vecteur de couleurs (noms de couleurs R ou codes hexadécimaux)
+#'   de même longueur que `levels`, dans le même ordre. Par défaut
+#'   `c("blue", "green", "yellow", "orange", "red")`.
+#' @param pts_size Taille des points (`geom_sf`). Par défaut `6`.
+#' @param text_size Taille de base du texte des étiquettes (`ggrepel`). Par
+#'   défaut `5`.
+#' @param nom_legende Titre de la légende des classes. Par défaut `"Classe"`.
+#' @param label.size Épaisseur de la bordure des étiquettes (`linewidth` dans
+#'   `ggrepel::geom_label_repel`). Par défaut `0.25`.
+#' @param box.padding Espacement autour de chaque boîte d'étiquette dans
+#'   `ggrepel::geom_label_repel`. Par défaut `0.35`.
+#' @param point.padding Espacement autour des points dans
+#'   `ggrepel::geom_label_repel`. Par défaut `0.3`.
+#' @param segment.color Couleur des lignes de rappel reliant les étiquettes aux
+#'   points. Par défaut `"grey50"`.
+#' @param segment.size Épaisseur des lignes de rappel. Par défaut `0.5`.
+#' @param min.segment.length Longueur minimale des lignes de rappel. Par défaut
+#'   `0`.
+#' @param max.overlaps Nombre maximal de chevauchements autorisés pour les
+#'   étiquettes. Par défaut `15`.
+#' @param force_pull Force d'attraction des étiquettes vers leur point d'origine.
+#'   Par défaut `0.5`.
+#'
+#' @details
+#' Les géométries communes entre `shp_staq` et `data_carte` sont conservées via
+#' une jointure interne (`dplyr::inner_join`), après suppression des
+#' géométries vides. Si le système de coordonnées (`CRS`) n'est pas déjà en
+#' `EPSG:4326` (WGS84), une reprojection est effectuée. Toutes les modalités
+#' de `levels` sont conservées dans la légende (`drop = FALSE`), même si
+#' certaines sont absentes des données. Les valeurs non présentes dans `levels`
+#' passent en `NA` et s'affichent en gris (`"grey70"`).
+#'
+#' @return Un objet `ggplot` représentant la carte des classes.
+#'
+#' @examples
+#' \dontrun{
+#' fond <- ggplot2::ggplot() + ggplot2::theme_minimal()
+#'
+#' donnees_etat <- data.frame(
+#'   CdStationMesureEauxSurface = c("04001000", "04002000", "04003000"),
+#'   ClasseEtat = factor(
+#'     c("Bon", "Moyen", "Mauvais"),
+#'     levels = c("Très bon", "Bon", "Moyen", "Médiocre", "Mauvais")
+#'   )
+#' )
+#'
+#' f_cartographie_classes(
+#'   fond_carte = fond,
+#'   shp_staq = stations_sf,
+#'   data_carte = donnees_etat,
+#'   titre = "État biologique des cours d'eau",
+#'   sous_titre = "Campagne 2025"
+#' )
+#' }
+#'
+#' @importFrom dplyr inner_join
+#' @importFrom sf st_is_empty st_crs st_transform st_coordinates st_centroid st_geometry st_drop_geometry
+#' @importFrom ggplot2 ggplot geom_sf scale_color_manual guides guide_legend aes ggtitle labs theme_minimal theme element_blank
+#' @importFrom ggrepel geom_label_repel
+#' @importFrom stats setNames
+#' @export
+f_cartographie_classes <- function(
+    fond_carte,
+    shp_staq,
+    data_carte,
+    col_stations = "CdStationMesureEauxSurface",
+    col_valeurs = "ClasseEtat",
+    titre = "Bilan des classes d'état",
+    sous_titre = "Date de la campagne",
+    levels = c("Très bon", "Bon", "Moyen", "Médiocre", "Mauvais"),
+    values = c("blue", "green", "yellow", "orange", "red"),
+    pts_size = 6,
+    text_size = 5,
+    nom_legende = "Classe",
+    label.size = 0.25,
+    box.padding = 0.35,
+    point.padding = 0.3,
+    segment.color = "grey50",
+    segment.size = 0.5,
+    min.segment.length = 0,
+    max.overlaps = 15,
+    force_pull = 0.5
+) {
+  # Vérifications de base
+  if (!inherits(fond_carte, "gg")) {
+    stop("Erreur : 'fond_carte' doit être un objet ggplot.")
+  }
+  if (!inherits(shp_staq, "sf")) {
+    stop("Erreur : 'shp_staq' doit être un objet sf.")
+  }
+  if (!is.data.frame(data_carte)) {
+    stop("Erreur : 'data_carte' doit être un data.frame.")
+  }
+  if (!is.character(col_stations) || !(length(col_stations) %in% c(1, 2))) {
+    stop("Erreur : 'col_stations' doit être de longueur 1 ou 2.")
+  }
+
+  col_stations_shp  <- if (length(col_stations) == 1) col_stations else col_stations[1]
+  col_stations_data <- if (length(col_stations) == 1) col_stations else col_stations[2]
+
+  if (!col_stations_shp %in% colnames(shp_staq)) {
+    stop(paste0("Erreur : La colonne '", col_stations_shp, "' est absente de 'shp_staq'."))
+  }
+  if (!col_stations_data %in% colnames(data_carte)) {
+    stop(paste0("Erreur : La colonne '", col_stations_data, "' est absente de 'data_carte'."))
+  }
+  if (!col_valeurs %in% colnames(data_carte)) {
+    stop(paste0("Erreur : La colonne '", col_valeurs, "' est absente de 'data_carte'."))
+  }
+
+  # Si 'levels' n'est pas fourni mais que la colonne est déjà un facteur, reprendre ses niveaux
+  if (is.null(levels) && is.factor(data_carte[[col_valeurs]])) {
+    levels <- levels(data_carte[[col_valeurs]])
+  }
+  if (is.null(levels) || length(levels) == 0) {
+    stop("Erreur : 'levels' doit être renseigné ou 'col_valeurs' doit être un facteur.")
+  }
+  if (length(levels) != length(values)) {
+    stop(paste0("Erreur : 'values' doit contenir ", length(levels), " couleurs (une par modalité de 'levels')."))
+  }
+
+  # Préparation et jointure des stations présentes dans data_carte
+  shp_prep <- shp_staq
+  shp_prep$CdStationMesureEauxSurface <- as.character(shp_prep[[col_stations_shp]])
+
+  data_prep <- data_carte
+  data_prep$CdStationMesureEauxSurface <- as.character(data_prep[[col_stations_data]])
+  data_prep$classe_factor <- factor(
+    as.character(data_prep[[col_valeurs]]),
+    levels = levels
+  )
+
+  data_carte_sf <- dplyr::inner_join(
+    shp_prep,
+    data_prep,
+    by = "CdStationMesureEauxSurface"
+  )
+  data_carte_sf <- data_carte_sf[!sf::st_is_empty(data_carte_sf), ]
+
+  if (nrow(data_carte_sf) == 0) {
+    stop("Erreur : Aucune station commune avec géométrie valide.")
+  }
+
+  # Aligner en WGS84 (EPSG:4326) si le fond est en degrés
+  if (!is.na(sf::st_crs(data_carte_sf)) && sf::st_crs(data_carte_sf) != sf::st_crs(4326)) {
+    data_carte_sf <- sf::st_transform(data_carte_sf, 4326)
+  }
+
+  palette_nommee <- stats::setNames(values, levels)
+
+  # Coordonnées des points et étiquettes (uniquement le code station)
+  coords <- sf::st_coordinates(sf::st_centroid(sf::st_geometry(data_carte_sf)))
+  data_carte_legend <- sf::st_drop_geometry(data_carte_sf)
+  data_carte_legend$X <- coords[, "X"]
+  data_carte_legend$Y <- coords[, "Y"]
+  data_carte_legend$label <- data_carte_legend$CdStationMesureEauxSurface
+
+  taille_lbl <- text_size * 0.6
+
+  fond_carte +
+    ggplot2::geom_sf(
+      data = data_carte_sf,
+      inherit.aes = FALSE,
+      ggplot2::aes(color = classe_factor),
+      size = pts_size,
+      show.legend = TRUE
+    ) +
+    ggplot2::scale_color_manual(
+      values = palette_nommee,
+      limits = levels,
+      breaks = levels,
+      labels = levels,
+      na.value = "grey70",
+      drop = FALSE
+    ) +
+    ggplot2::guides(
+      color = ggplot2::guide_legend(
+        override.aes = list(
+          shape = 16,
+          size = pts_size,
+          color = values,
+          fill = NA,
+          stroke = 0.5
+        )
+      )
+    ) +
+    ggplot2::geom_sf(
+      data = data_carte_sf,
+      inherit.aes = FALSE,
+      color = "black",
+      fill = NA,
+      stroke = 0.5,
+      shape = 21,
+      size = pts_size,
+      show.legend = FALSE
+    ) +
+    ggrepel::geom_label_repel(
+      data = data_carte_legend,
+      ggplot2::aes(x = X, y = Y, label = label),
+      size = taille_lbl,
+      linewidth = label.size,
+      box.padding = box.padding,
+      point.padding = point.padding,
+      segment.color = segment.color,
+      segment.size = segment.size,
+      min.segment.length = min.segment.length,
+      max.overlaps = max.overlaps,
+      force_pull = force_pull,
+      seed = 42,
+      inherit.aes = FALSE
+    ) +
+    ggplot2::ggtitle(label = titre, subtitle = sous_titre) +
+    ggplot2::labs(x = "", y = "", color = nom_legende) +
+    ggplot2::theme_minimal() +
+    ggplot2::theme(
+      axis.text = ggplot2::element_blank(),
+      axis.ticks = ggplot2::element_blank(),
+      axis.title = ggplot2::element_blank()
+    )
+}
+```
+  
+# f_heatmap_bon_etat
+    
+
+  
+```{r function-f_heatmap_bon_etat}
+#' Heatmap du pourcentage d'état bon ou très bon par paramètre et par année
+#'
+#' Calcule, pour chaque paramètre et chaque année de fin (`annee_fin`), la part
+#' des observations classées en `"Très bon"` ou `"Bon"` dans `bilan_parametres`,
+#' puis affiche une heatmap avec les années en abscisse et les paramètres en
+#' ordonnée.
+#'
+#' @param data `data.frame` ou `tibble` structuré comme `bilan_parametres`.
+#' @param col_annee Nom de la colonne représentant l'année en abscisse.
+#'   Par défaut `"annee_fin"`.
+#' @param col_parametre Nom de la colonne identifiant le paramètre en ordonnée.
+#'   Par défaut `"PARAMETRE"`.
+#' @param col_classe Nom de la colonne contenant la classe d'état (attendue avec
+#'   les modalités `"Très bon"` et `"Bon"`). Par défaut `"classe"`.
+#' @param col_exclu Nom de la colonne logique indiquant les lignes exclues.
+#'   Par défaut `"exclu"`. Si absente ou `NULL`, aucun filtrage d'exclusion n'est
+#'   appliqué.
+#' @param exclure_non_exclus Logique (`TRUE`/`FALSE`). Si `TRUE` (par défaut),
+#'   ne conserve que les lignes où `exclu` est `FALSE`.
+#' @param inclure_na_denominateur Logique (`TRUE`/`FALSE`). Si `TRUE` (par
+#'   défaut), les lignes dont la classe est `NA` restent comptabilisées dans le
+#'   dénominateur du pourcentage ; si `FALSE`, elles sont exclues du calcul.
+#' @param afficher_texte Logique (`TRUE`/`FALSE`). Si `TRUE` (par défaut), affiche
+#'   le pourcentage (et éventuellement l'effectif) dans chaque case.
+#' @param afficher_effectifs Logique (`TRUE`/`FALSE`). Si `TRUE`, ajoute
+#'   `(n_bon/n_total)` sous le pourcentage dans chaque case. Par défaut `FALSE`.
+#' @param nb_decimales Nombre de décimales pour le pourcentage. Par défaut `0`.
+#' @param couleurs_gradient Vecteur d'au moins deux couleurs définissant le
+#'   dégradé de `0` à `100` %. Par défaut `c("#d73027", "#fee08b", "#1a9850")`.
+#' @param couleur_na Couleur utilisée pour les combinaisons paramètre-année sans
+#'   donnée. Par défaut `"grey90"`.
+#' @param titre Titre principal du graphique.
+#' @param sous_titre Sous-titre du graphique.
+#' @param nom_legende Titre de la légende de couleur. Par défaut `"Bon / Très bon (%)"`.
+#'
+#' @details
+#' Pour chaque couple `(col_parametre, col_annee)`, le pourcentage est calculé
+#' comme `(nombre de lignes en "Très bon" ou "Bon" / effectif de référence) * 100`.
+#' L'ordre des paramètres sur l'axe vertical correspond à l'ordre d'apparition
+#' ou des niveaux de facteur s'il s'agit d'un `factor`, inversé (`rev`) afin que le
+#' premier élément apparaisse en haut de la heatmap.
+#'
+#' @return Un objet `ggplot` représentant la heatmap.
+#'
+#' @examples
+#' \dontrun{
+#' f_heatmap_bon_etat(
+#'   data = bilan_parametres,
+#'   col_parametre = "PARAMETRE",
+#'   afficher_effectifs = TRUE,
+#'   titre = "Part d'état Bon ou Très bon par paramètre et année"
+#' )
+#' }
+#'
+#' @importFrom dplyr filter mutate group_by summarise ungroup n
+#' @importFrom ggplot2 ggplot aes geom_tile geom_text scale_fill_gradientn labs theme_minimal theme element_blank element_text
+#' @importFrom rlang sym
+#' @export
+f_heatmap_bon_etat <- function(
+    data,
+    col_annee = "annee_fin",
+    col_parametre = "PARAMETRE",
+    col_classe = "classe",
+    col_exclu = "exclu",
+    exclure_non_exclus = TRUE,
+    inclure_na_denominateur = TRUE,
+    afficher_texte = TRUE,
+    afficher_effectifs = FALSE,
+    nb_decimales = 0,
+    couleurs_gradient = c("#54278f",  "#9e9ac8",  "#f2f0f7"),
+    couleur_na = "grey90",
+    titre = "Part d'état Bon ou Très bon par paramètre et par année",
+    sous_titre = NULL,
+    nom_legende = "Bon / Très bon (%)"
+) {
+  if (!is.data.frame(data)) {
+    stop("Erreur : 'data' doit être un data.frame ou un tibble.")
+  }
+
+  cols_requises <- c(col_annee, col_parametre, col_classe)
+  manquantes <- setdiff(cols_requises, colnames(data))
+  if (length(manquantes) > 0) {
+    stop(paste0("Erreur : Colonnes absentes de 'data' : ", paste(manquantes, collapse = ", ")))
+  }
+
+  if (length(couleurs_gradient) < 2) {
+    stop("Erreur : 'couleurs_gradient' doit contenir au moins 2 couleurs.")
+  }
+
+  df <- data
+
+  # Filtrage des lignes exclues si demandé
+  if (isTRUE(exclure_non_exclus) && !is.null(col_exclu) && col_exclu %in% colnames(df)) {
+    df <- dplyr::filter(df, !is.na(.data[[col_exclu]]) & !.data[[col_exclu]])
+  }
+
+  if (nrow(df) == 0) {
+    stop("Erreur : Aucune donnée restante après filtrage.")
+  }
+
+  # Préparation des axes (année et paramètre)
+  annees_ordonnees <- sort(unique(as.character(df[[col_annee]])))
+
+  if (is.factor(df[[col_parametre]])) {
+    params_ordonnes <- rev(levels(df[[col_parametre]]))
+  } else {
+    params_ordonnes <- rev(unique(as.character(df[[col_parametre]])))
+  }
+
+  df <- df |>
+    dplyr::mutate(
+      .annee_f = factor(as.character(.data[[col_annee]]), levels = annees_ordonnees),
+      .param_f = factor(as.character(.data[[col_parametre]]), levels = params_ordonnes),
+      .classe_chr = as.character(.data[[col_classe]]),
+      .est_bon = .classe_chr %in% c("Très bon", "Bon")
+    )
+
+  if (!isTRUE(inclure_na_denominateur)) {
+    df <- dplyr::filter(df, !is.na(.classe_chr))
+  }
+
+  df_resume <- df |>
+    dplyr::group_by(.param_f, .annee_f, .drop = FALSE) |>
+    dplyr::summarise(
+      n_bon = sum(.est_bon, na.rm = TRUE),
+      n_total = dplyr::n(),
+      pct_bon = dplyr::if_else(n_total > 0, (n_bon / n_total) * 100, NA_real_),
+      .groups = "drop"
+    ) |>
+    dplyr::mutate(
+      pct_label = dplyr::if_else(
+        is.na(pct_bon),
+        "",
+        paste0(formatC(round(pct_bon, nb_decimales), format = "f", digits = nb_decimales), "%")
+      )
+    )
+
+  texte_avec_eff <- if (isTRUE(afficher_effectifs)) {
+    paste0(df_resume$pct_label, "\n(", df_resume$n_bon, "/", df_resume$n_total, ")")
+  } else {
+    df_resume$pct_label
+  }
+
+  df_resume <- df_resume |>
+    dplyr::mutate(
+      etiquette = dplyr::if_else(
+        is.na(pct_bon) | !isTRUE(afficher_texte),
+        "",
+        texte_avec_eff
+      )
+    )
+
+  p <- ggplot2::ggplot(df_resume, ggplot2::aes(x = .annee_f, y = .param_f, fill = pct_bon)) +
+    ggplot2::geom_tile(color = "white", linewidth = 0.6) +
+    ggplot2::scale_fill_gradientn(
+      colors = couleurs_gradient,
+      limits = c(0, 100),
+      na.value = couleur_na,
+      name = nom_legende
+    ) +
+    ggplot2::labs(
+      title = titre,
+      subtitle = sous_titre,
+      x = NULL,
+      y = NULL
+    ) +
+    ggplot2::theme_minimal() +
+    ggplot2::theme(
+      panel.grid = ggplot2::element_blank(),
+      axis.text.x = ggplot2::element_text(angle = 0, hjust = 0.5),
+      axis.text.y = ggplot2::element_text(size = 10)
+    )
+
+  if (isTRUE(afficher_texte)) {
+    p <- p + ggplot2::geom_text(
+      ggplot2::aes(label = etiquette),
+      color = "black",
+      size = 3.3,
+      lineheight = 0.95
+    )
+  }
+
+  p
+}
+```
+  
+
+
+
+
+```{r development-inflate, eval=FALSE}
+# Run but keep eval=FALSE to avoid infinite loop
+# Execute in the console directly
+fusen::inflate(flat_file = "dev/flat_f_calcul_etat_physicochim.Rmd", vignette_name = NA)
+```

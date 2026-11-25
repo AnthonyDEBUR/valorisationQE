@@ -1,14 +1,35 @@
-bilan_campagnes.Rmd:
-  path: dev/bilan_campagnes.Rmd
+flat_analyser_nitrates_dce.Rmd:
+  path: dev/flat_analyser_nitrates_dce.Rmd
   state: active
-  R:
-  - R/bilan_realisation_campagnes.R
-  - R/f_cartographie_suivi_reseau.R
-  - R/f_motifs_non_prelevement.R
+  R: R/analyser_nitrates_dce.R
   tests: []
   vignettes: []
   inflate:
-    flat_file: dev/bilan_campagnes.Rmd
+    flat_file: dev/flat_analyser_nitrates_dce.Rmd
+    vignette_name: .na
+    open_vignette: false
+    check: false
+    document: true
+    overwrite: ask
+    clean: ask
+    codecov: false
+flat_f_calcul_etat_physicochim.Rmd:
+  path: dev/flat_f_calcul_etat_physicochim.Rmd
+  state: active
+  R:
+  - R/f_adapter_referentiel_stations.R
+  - R/f_agreger_etat_physicochimique.R
+  - R/f_calculer_percentiles_dce.R
+  - R/f_cartographie_classes.R
+  - R/f_evaluer_etat_physicochimique.R
+  - R/f_evaluer_parametres_physicochimie.R
+  - R/f_heatmap_bon_etat.R
+  tests:
+  - tests/testthat/test-f_evaluer_etat_physicochimique.R
+  - tests/testthat/test-f_adapter_referentiel_stations.R
+  vignettes: []
+  inflate:
+    flat_file: dev/flat_f_calcul_etat_physicochim.Rmd
     vignette_name: .na
     open_vignette: true
     check: true
@@ -16,48 +37,3 @@ bilan_campagnes.Rmd:
     overwrite: ask
     clean: ask
     codecov: false
-flat_first.Rmd:
-  path: dev/flat_first.Rmd
-  state: active
-  R:
-  - R/ajoute_coursdeau.R
-  - R/analyse_fonctions_pesticides.R
-  - R/arrondi.R
-  - R/calcule_somme_pesticides.R
-  - R/f_cartographie_concentrations.R
-  - R/f_fond_de_carte.R
-  - R/f_graph_pluviometrie.R
-  - R/fiche_usages_pesticides.R
-  - R/heatmap_substances.R
-  - R/importe_ref_pestibase.R
-  - R/percentile_dce.R
-  - R/percentile_dce_par_station_multi.R
-  tests:
-  - tests/testthat/test-f_fond_de_carte.R
-  - tests/testthat/test-f_cartographie_concentrations.R
-  - tests/testthat/test-importe_ref_pestibase.R
-  - tests/testthat/test-calcule_somme_pesticides.R
-  - tests/testthat/test-analyse_fonctions_pesticides.R
-  - tests/testthat/test-fiche_usages_pesticides.R
-  - tests/testthat/test-heatmap_substances.R
-  - tests/testthat/test-ajoute_coursdeau.R
-  - tests/testthat/test-percentile_dce.R
-  - tests/testthat/test-percentile_dce_par_station_multi.R
-  vignettes: vignettes/get-started.Rmd
-  inflate:
-    flat_file: dev/flat_first.Rmd
-    vignette_name: Get started
-    open_vignette: true
-    check: true
-    document: true
-    overwrite: ask
-    clean: ask
-    codecov: false
-keep:
-  path: keep
-  state: active
-  R:
-  - R/utils-pipe.R
-  - R/valorisationQE-package.R
-  tests: []
-  vignettes: []

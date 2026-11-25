@@ -17,7 +17,7 @@
 #' @param code_parametre Nom de la colonne dans `data` correspondant au code du paramètre.
 #' Par défaut `"CdParametre"`.
 #' @param liste_pesticides Data frame issu de la fonction `importe_ref_pestibase`, contenant
-#' les colonnes `SA_CodeSANDRE`, `function_bzh` et `function_fr` pour l'association des fonctions.
+#' les colonnes `SA_CodeSANDRE`, `function_bzh`,  `function_fr` et `function_finale_bis` pour l'association des fonctions.
 #' @param police_axes Taille de la police de caractères dans les 
 #' axes Défaut : `12`.
 #'
@@ -74,7 +74,7 @@ analyse_fonctions_pesticides <- function(data,
   if (!is.data.frame(liste_pesticides)) {
     stop("Le paramètre 'liste_pesticides' doit être un data.frame issu de la fonction 'importe_ref_pestibase'.")
   }
-  required_cols <- c("SA_CodeSANDRE", "function_bzh", "function_fr")
+  required_cols <- c("SA_CodeSANDRE", "function_bzh", "function_fr", "function_finale_bis")
   missing_cols <- setdiff(required_cols, names(liste_pesticides))
   if (length(missing_cols) > 0) {
     stop(paste("Les colonnes suivantes sont manquantes dans 'liste_pesticides' :", paste(missing_cols, collapse = ", ")))
@@ -87,8 +87,8 @@ analyse_fonctions_pesticides <- function(data,
   data <- data %>%
     dplyr::filter(CdRqAna == "1") %>%
     dplyr::left_join(liste_pesticides, by = c("CdParametre" = "SA_CodeSANDRE")) %>%
-    dplyr::mutate(function_finale = dplyr::coalesce(function_bzh, function_fr)) %>%
-    dplyr::mutate(function_finale = ifelse(is.na(function_finale), "Indéterminé", function_finale)) %>%
+    dplyr::mutate(function_finale = dplyr::coalesce(function_bzh, function_fr, function_finale_bis)) %>%
+    dplyr::mutate(function_finale = ifelse(is.na(function_finale) | function_finale=="NA", "Indéterminé", function_finale)) %>%
     dplyr::mutate(function_finale = ifelse(function_finale=="regulateur", "Régulateur", function_finale)) %>%
     dplyr::group_by(function_finale) %>%
     dplyr::summarise(total_quantifie = sum(RsAna, na.rm = TRUE)) %>%

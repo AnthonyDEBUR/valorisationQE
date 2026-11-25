@@ -31,6 +31,9 @@
 #'   \item{liste_biocides}{Substances identifiées comme biocides.}
 #'   \item{liste_pesticides}{Ensemble des substances identifiées comme 
 #'   pesticides ou métabolites.}
+#'   \item{liste_pesticides_et_metab_pertinents}{Ensemble des substances 
+#'   identifiées comme phytos ou biocides ou métabolites pertinents et donc pris en 
+#'   compte pour évaluer la conformité du contrôle sanitaire.}
 #' }
 #'
 #' @details
@@ -71,7 +74,7 @@ new_ref_oeb$SA_CodeSANDRE<-new_ref_oeb$id_sandre
 
 new_ref_oeb<- tryCatch(
   {
-    new_ref_oeb %>% select(
+    new_ref_oeb %>% dplyr::select(
       id,
       id_sandre,
       id_cas,
@@ -136,6 +139,20 @@ new_ref_oeb<-
                                    "métabolite",
                                    function_finale))
 
+# Ajout d'une colonne qui distingue métabolite pertinent et non pertinent
+
+ new_ref_oeb$function_finale_bis <- paste0(
+  new_ref_oeb$function_finale,
+  ifelse(
+    !is.na(new_ref_oeb$dw_pertinence_status) &
+      new_ref_oeb$dw_pertinence_status == "Non pertinent",
+    " non pertinent",
+    ""
+  )
+)
+
+
+
 liste_metabolites <- new_ref_oeb %>%   
   filter(id %in% id_metabolites)%>% 
   dplyr::mutate(type="métabolites")
@@ -198,6 +215,10 @@ liste_biocides<-new_ref_oeb %>%
   subset(is_ref_biocid==1)%>%
   mutate(type="biocides")
 
+# liste biocides, phytosanitaires et metabolites pertinents
+liste_pesticides_et_metab_pertinents<-rbind(liste_phytos,liste_biocides,liste_metabolites_pertinents)
+
+
 # agrégation
 liste_des_listes_pesticides<-list(liste_phytos=liste_phytos,
                                   liste_phytos_autorises=liste_phytos_autorises,
@@ -206,7 +227,8 @@ liste_des_listes_pesticides<-list(liste_phytos=liste_phytos,
                                   liste_metabolites_pertinents=liste_metabolites_pertinents,
                                   liste_metabolites_non_pertinents=liste_metabolites_non_pertinents,
                                   liste_biocides=liste_biocides,
-                                  liste_pesticides=liste_pesticides)  
+                                  liste_pesticides=liste_pesticides,
+                                  liste_pesticides_et_metab_pertinents=liste_pesticides_et_metab_pertinents)  
   
   
   return(liste_des_listes_pesticides)

@@ -23,7 +23,7 @@ Par défaut \code{"CdRqAna"}.}
 Par défaut \code{"CdParametre"}.}
 
 \item{liste_pesticides}{Data frame issu de la fonction \code{importe_ref_pestibase}, contenant
-les colonnes \code{SA_CodeSANDRE}, \code{function_bzh} et \code{function_fr} pour l'association des fonctions.}
+les colonnes \code{SA_CodeSANDRE}, \code{function_bzh},  \code{function_fr} et \code{function_finale_bis} pour l'association des fonctions.}
 
 \item{police_axes}{Taille de la police de caractères dans les
 axes Défaut : \code{12}.}

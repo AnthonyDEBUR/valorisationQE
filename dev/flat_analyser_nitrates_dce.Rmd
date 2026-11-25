@@ -1,0 +1,421 @@
+---
+title: "flat_analyser_nitrates_dce.Rmd empty"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r development, include=FALSE}
+library(testthat)
+```
+
+```{r development-load}
+# Load already included functions if relevant
+pkgload::load_all(export_all = FALSE)
+```
+
+# analyser_nitrates_dce
+
+
+
+```{r function-analyser_nitrates_dce}
+#' Analyser la conformite des nitrates (P90 DCE) par station et par masse d'eau par rapport aux objectifs du SAGE
+#' Analyser la conformite des nitrates (P90 DCE) par station et par masse d'eau
+#'
+#' Filtre un jeu de donnees d'analyses sur les nitrates en eau (`CdParametre = "1340"`,
+#' `CdSupport = "3"`), harmonise les codes unites `"162"` et `"173"` (equivalents
+#' en `mg(NO3)/L`) vers `"173"` et verifie l'unicite de l'unite de mesure.
+#' Selectionne ensuite les stations disposant d'un nombre minimal de prelevements
+#' sur la periode cible, calcule le percentile 90 DCE (`percentile_dce`), associe
+#' un objectif par croisement spatial avec `zonageNO3`, puis retourne un tableau
+#' recapitulatif et une carte `ggplot2` superposant les masses d'eau (`shp_ME`),
+#' les cours d'eau (`ajoute_coursdeau`), les stations de suivi et, en option,
+#' les etiquettes des masses d'eau ne respectant pas l'objectif.
+#'
+#' @param analyses `data.frame` ou `tibble`. Table des analyses contenant au moins
+#'   les colonnes `CdStationMesureEauxSurface`, `CdSupport`, `CdParametre`,
+#'   `DatePrel`, `RsAna` et `CdUniteMesure`.
+#' @param stations_sf Objet `sf` (points) representant les stations de suivi,
+#'   contenant `stm_cdstationmesureauxsurface` et `stm_lbstationmesureeauxsurface`.
+#' @param zonageNO3 Objet `sf` (polygones) definissant le zonage nitrates et la
+#'   colonne numerique `objectif`.
+#' @param shp_ME Objet `sf` (polygones) representant les masses d'eau a colorer.
+#' @param con Objet de connexion valide (`DBIConnection`) a la base de donnees
+#'   transmis a [ajoute_coursdeau()].
+#' @param date_debut Date ou chaine coercible en date (ex. `"2022-01-01"`)
+#'   marquant le debut de la periode d'analyse sur `DatePrel` (inclus).
+#' @param date_fin Date ou chaine coercible en date (ex. `"2024-12-31"`)
+#'   marquant la fin de la periode d'analyse sur `DatePrel` (inclus jusqu'a
+#'   `23:59:59`).
+#' @param seuil_min Entier (par defaut `10`). Nombre minimum d'analyses valides
+#'   (`RsAna` non `NA`) requis sur la periode pour conserver une station.
+#' @param couleurs_me Vecteur character nomme definissant les couleurs de remplissage
+#'   des polygones de `shp_ME` selon leur statut : `sans_station`,
+#'   `objectif_atteint` et `objectif_non_atteint`.
+#' @param couleur_cours_eau Chaine (par defaut `"black"`). Couleur des cours
+#'   d'eau transmise a [ajoute_coursdeau()].
+#' @param epaisseur_cours_eau Numerique (par defaut `0.3`). Epaisseur du trait
+#'   des cours d'eau transmise a [ajoute_coursdeau()].
+#' @param schema_cours_eau Chaine (par defaut `"r400_cours_deau"`). Schema SQL
+#'   de la couche des cours d'eau.
+#' @param table_cours_eau Chaine (par defaut `"ice_vilaine"`). Table SQL de la
+#'   couche des cours d'eau.
+#' @param taille_stations Numerique (par defaut `2.5`). Taille des points
+#'   representant les stations de suivi (`shape = 21`, remplissage gris et contour
+#'   noir) sur la carte `ggplot2`.
+#' @param etiqueter_non_atteint Logique (par defaut `FALSE`). Si `TRUE`, affiche
+#'   une etiquette sur les polygones de `shp_ME` dont le statut est
+#'   `objectif_non_atteint`.
+#' @param champ_etiquette Chaine (par defaut `"nombv"`). Nom de la colonne de
+#'   `shp_ME` utilisee pour le texte des etiquettes lorsque
+#'   `etiqueter_non_atteint = TRUE`.
+#' @param taille_etiquette Numerique (par defaut `2.8`). Taille du texte des
+#'   etiquettes affichees si `etiqueter_non_atteint = TRUE`.
+#' @param titre Chaine de caracteres ou `NULL` (par defaut `NULL`). Titre de la
+#'   carte. Si `NULL`, un titre par defaut est genere automatiquement.
+#' @param sous_titre Chaine de caracteres ou `NULL` (par defaut `NULL`).
+#'   Sous-titre de la carte. Si `NULL`, un sous-titre recapitulatif (periode,
+#'   seuil minimal, unite) est genere automatiquement.
+#'
+#' @details
+#' - **Harmonisation et controle d'unite** : les codes `"162"` et `"173"` sont
+#'   consideres comme equivalents (`mg(NO3)/L`) et convertis en `"173"` sans
+#'   modification de valeur numerique. Si apres cette harmonisation plusieurs
+#'   unites non-`NA` subsistent dans `CdUniteMesure`, la fonction s'arrete via
+#'   `stop()` en listant les unites detectees.
+#' - **Calcul du P90** : repose sur `percentile_dce(RsAna, type = 0.9, na.rm = TRUE)`.
+#' - **Agregation par masse d'eau** : si un polygone de `shp_ME` intersecte
+#'   plusieurs stations retenues, la regle appliquee est conservative : le statut
+#'   `objectif_non_atteint` est prioritaire sur `objectif_atteint`, lui-meme
+#'   prioritaire sur `sans_station`.
+#' - **Titre et sous-titre** : passer `""` permet d'effacer le titre ou le
+#'   sous-titre, tandis que `NULL` conserve la generation automatique.
+#'
+#' @return Une `list` nommee contenant deux elements :
+#' \describe{
+#'   \item{tableau}{`tibble` resume par station (`station`, `nom_station`,
+#'   `nb_donnees`, `p90`, `objectif`, `objectif_atteint`).}
+#'   \item{carte}{Objet `ggplot` representant `shp_ME` colore selon le statut,
+#'   les cours d'eau superposes, les stations en cercles gris bordes de noir et,
+#'   si demande, les etiquettes des masses d'eau en depassement.}
+#' }
+#'
+#' @seealso [percentile_dce()], [ajoute_coursdeau()], [sf::st_join()],
+#'   [ggplot2::ggplot()], [ggplot2::geom_sf_label()]
+#'
+#' @examples
+#' \dontrun{
+#' res <- analyser_nitrates_dce(
+#'   analyses = analyses_bassin0,
+#'   stations_sf = stations_sf,
+#'   zonageNO3 = zonageNO3,
+#'   shp_ME = shp_ME,
+#'   con = con,
+#'   date_debut = "2022-01-01",
+#'   date_fin = "2024-12-31",
+#'   seuil_min = 10,
+#'   taille_stations = 3,
+#'   etiqueter_non_atteint = TRUE,
+#'   champ_etiquette = "nombv",
+#'   titre = "Suivi nitrates - Bassin de la Vilaine",
+#'   sous_titre = "Chroniques 2022-2024 (P90 DCE)"
+#' )
+#' head(res$tableau)
+#' print(res$carte)
+#' }
+#'
+#' @export
+#' @importFrom dplyr filter pull mutate if_else group_by summarise n inner_join distinct select arrange case_when row_number left_join
+#' @importFrom sf st_crs st_transform st_join st_intersects st_drop_geometry
+#' @importFrom ggplot2 ggplot geom_sf geom_sf_label scale_fill_manual aes theme_minimal labs unit
+analyser_nitrates_dce <- function(
+  analyses,
+  stations_sf,
+  zonageNO3,
+  shp_ME,
+  con,
+  date_debut,
+  date_fin,
+  seuil_min = 10,
+  couleurs_me = c(
+    sans_station = "grey80",
+    objectif_atteint = "#2E8B57",
+    objectif_non_atteint = "#D9534F"
+  ),
+  couleur_cours_eau = "black",
+  epaisseur_cours_eau = 0.3,
+  schema_cours_eau = "r400_cours_deau",
+  table_cours_eau = "ice_vilaine",
+  taille_stations = 2.5,
+  etiqueter_non_atteint = FALSE,
+  champ_etiquette = "nombv",
+  taille_etiquette = 2.8,
+  titre = NULL,
+  sous_titre = NULL
+) {
+  # Vérification de la connexion base de données avant appel à ajoute_coursdeau()
+  if (!inherits(con, "DBIConnection") || !DBI::dbIsValid(con)) {
+    stop(
+      "La connexion base de donnees 'con' n'est pas valide ou a expire. ",
+      "Reconnectez-vous avant de relancer la fonction."
+    )
+  }
+
+  # 1. Filtrage Nitrates (1340) sur support Eau (3) et harmonisation 162 -> 173 (mg(NO3)/L)
+  df_no3 <- analyses |>
+    dplyr::filter(
+      .data$CdParametre == "1340",
+      .data$CdSupport == "3"
+    ) |>
+    dplyr::mutate(
+      CdUniteMesure = dplyr::if_else(
+        .data$CdUniteMesure == "162",
+        "173",
+        .data$CdUniteMesure
+      )
+    )
+
+  # 2. Vérification de l'unicité de l'unité de mesure après harmonisation
+  unites <- df_no3 |>
+    dplyr::pull(.data$CdUniteMesure) |>
+    unique()
+  unites <- unites[!is.na(unites)]
+
+  if (length(unites) > 1) {
+    stop(
+      "Plusieurs unites de mesure detectees pour les nitrates (CdParametre = 1340, CdSupport = 3) : ",
+      paste(unites, collapse = ", "),
+      ". Veuillez filtrer ou convertir les donnees sur une unite unique avant de continuer."
+    )
+  }
+  if (length(unites) == 0) {
+    stop("Aucune unite de mesure valide trouvee pour les nitrates filtres.")
+  }
+
+  libelle_unite <- if (identical(unites, "173")) {
+    "(mg(NO3)/L)"
+  } else {
+    unites
+  }
+
+  # 3. Filtrage temporel sur DatePrel et sélection des stations avec >= seuil_min données
+  borne_debut <- as.POSIXct(date_debut, tz = attr(df_no3$DatePrel, "tzone") %||% "UTC")
+  borne_fin   <- as.POSIXct(paste0(as.Date(date_fin), " 23:59:59"),
+                            tz = attr(df_no3$DatePrel, "tzone") %||% "UTC")
+
+  df_periode <- df_no3 |>
+    dplyr::filter(
+      !is.na(.data$DatePrel),
+      !is.na(.data$RsAna),
+      .data$DatePrel >= borne_debut,
+      .data$DatePrel <= borne_fin
+    )
+
+  stats_stations <- df_periode |>
+    dplyr::group_by(.data$CdStationMesureEauxSurface) |>
+    dplyr::summarise(
+      nb_donnees = dplyr::n(),
+      p90 = percentile_dce(.data$RsAna, type = 0.9, na.rm = TRUE),
+      .groups = "drop"
+    ) |>
+    dplyr::filter(.data$nb_donnees >= seuil_min)
+
+  # 4. Croisement cartographique stations_sf <-> zonageNO3 pour fixer l'objectif
+  stations_filtres_sf <- stations_sf |>
+    dplyr::inner_join(
+      stats_stations,
+      by = c("stm_cdstationmesureauxsurface" = "CdStationMesureEauxSurface")
+    )
+
+  if (sf::st_crs(stations_filtres_sf) != sf::st_crs(zonageNO3)) {
+    stations_filtres_sf <- sf::st_transform(stations_filtres_sf, sf::st_crs(zonageNO3))
+  }
+
+  stations_avec_obj <- sf::st_join(
+    stations_filtres_sf,
+    dplyr::select(zonageNO3, "objectif"),
+    join = sf::st_intersects,
+    left = TRUE
+  ) |>
+    dplyr::distinct(.data$stm_cdstationmesureauxsurface, .keep_all = TRUE)
+
+  # 5. Tableau récapitulatif par station
+  tableau <- stations_avec_obj |>
+    sf::st_drop_geometry() |>
+    dplyr::mutate(
+      objectif_atteint = dplyr::if_else(
+        !is.na(.data$objectif) & .data$p90 <= .data$objectif,
+        TRUE,
+        FALSE
+      )
+    ) |>
+    dplyr::select(
+      station = "stm_cdstationmesureauxsurface",
+      nom_station = "stm_lbstationmesureeauxsurface",
+      nb_donnees,
+      p90,
+      objectif,
+      objectif_atteint
+    ) |>
+    dplyr::arrange(.data$station)
+
+  # 6. Attribution d'un statut aux polygones de shp_ME
+  crs_ref <- sf::st_crs(shp_ME)
+  stations_carte_sf <- if (sf::st_crs(stations_avec_obj) != crs_ref) {
+    sf::st_transform(stations_avec_obj, crs_ref)
+  } else {
+    stations_avec_obj
+  }
+
+  stations_statut_sf <- stations_carte_sf |>
+    dplyr::mutate(
+      statut_station = dplyr::if_else(
+        !is.na(.data$objectif) & .data$p90 <= .data$objectif,
+        "ok",
+        "ko"
+      )
+    ) |>
+    dplyr::select("statut_station")
+
+  jointure_me <- sf::st_join(
+    dplyr::mutate(shp_ME, .row_id = dplyr::row_number()),
+    stations_statut_sf,
+    join = sf::st_intersects,
+    left = TRUE
+  ) |>
+    sf::st_drop_geometry() |>
+    dplyr::group_by(.data$.row_id) |>
+    dplyr::summarise(
+      statut_me = dplyr::case_when(
+        any(.data$statut_station == "ko", na.rm = TRUE) ~ "objectif_non_atteint",
+        any(.data$statut_station == "ok", na.rm = TRUE) ~ "objectif_atteint",
+        TRUE ~ "sans_station"
+      ),
+      .groups = "drop"
+    )
+
+  shp_ME_carte <- shp_ME |>
+    dplyr::mutate(.row_id = dplyr::row_number()) |>
+    dplyr::left_join(jointure_me, by = ".row_id") |>
+    dplyr::mutate(
+      statut_me = factor(
+        .data$statut_me,
+        levels = c("sans_station", "objectif_atteint", "objectif_non_atteint")
+      )
+    )
+
+  # 7. Construction de la carte ggplot2
+  carte <- ggplot2::ggplot() +
+    ggplot2::geom_sf(
+      data = shp_ME_carte,
+      ggplot2::aes(fill = .data$statut_me),
+      color = "grey40",
+      linewidth = 0.2
+    ) +
+    ggplot2::scale_fill_manual(
+      values = c(
+        sans_station = couleurs_me[["sans_station"]],
+        objectif_atteint = couleurs_me[["objectif_atteint"]],
+        objectif_non_atteint = couleurs_me[["objectif_non_atteint"]]
+      ),
+      labels = c(
+        sans_station = "trop peu de données",
+        objectif_atteint = "Objectif atteint",
+        objectif_non_atteint = "Objectif non atteint"
+      ),
+      name = "Masse d'eau (NO3)",
+      drop = FALSE
+    ) +
+    ajoute_coursdeau(
+      shp = shp_ME_carte,
+      con = con,
+      schema = schema_cours_eau,
+      table = table_cours_eau,
+      color = couleur_cours_eau,
+      size = epaisseur_cours_eau
+    ) +
+    ggplot2::geom_sf(
+      data = stations_carte_sf,
+      shape = 21,
+      fill = "grey60",
+      color = "black",
+      size = taille_stations,
+      stroke = 0.7
+    ) +
+    ggplot2::theme_minimal()
+
+  # 8. Étiquetage optionnel des masses d'eau ne respectant pas l'objectif
+  if (isTRUE(etiqueter_non_atteint)) {
+    if (!champ_etiquette %in% names(shp_ME_carte)) {
+      stop(
+        "Le champ d'etiquette '", champ_etiquette,
+        "' est absent de shp_ME. Colonnes disponibles : ",
+        paste(names(shp_ME_carte), collapse = ", ")
+      )
+    }
+
+    me_non_atteint <- shp_ME_carte |>
+      dplyr::filter(
+        .data$statut_me == "objectif_non_atteint",
+        !is.na(.data[[champ_etiquette]]),
+        .data[[champ_etiquette]] != ""
+      )
+
+    if (nrow(me_non_atteint) > 0) {
+      carte <- carte +
+        ggplot2::geom_sf_label(
+          data = me_non_atteint,
+          ggplot2::aes(label = .data[[champ_etiquette]]),
+          size = taille_etiquette,
+          fill = "white",
+          alpha = 0.85,
+          color = "black",
+          label.padding = ggplot2::unit(0.15, "lines")
+        )
+    }
+  }
+
+  titre_final <- if (is.null(titre)) {
+    "Atteinte des objectifs nitrates du SAGE Vilaine"
+  } else {
+    titre
+  }
+
+  sous_titre_final <- if (is.null(sous_titre)) {
+    paste0(
+      "Periode : ", as.Date(date_debut), " au ", as.Date(date_fin),
+      " | Nb mini d'analyses : ", seuil_min, " | Unite : ", libelle_unite
+    )
+  } else {
+    sous_titre
+  }
+
+  carte <- carte +
+    ggplot2::theme_minimal() +
+    ggplot2::labs(
+      title = titre_final,
+      subtitle = sous_titre_final,
+      x = NULL, y = NULL
+    ) +
+   ggplot2::theme(
+    axis.title = ggplot2::element_blank(),
+    axis.text = ggplot2::element_blank(),
+    axis.ticks = ggplot2::element_blank()
+  )
+
+
+  list(
+    tableau = tableau,
+    carte = carte
+  )
+}
+```
+
+
+
+```{r development-inflate, eval=FALSE}
+# Run but keep eval=FALSE to avoid infinite loop
+# Execute in the console directly
+fusen::inflate(flat_file = "dev/flat_analyser_nitrates_dce.Rmd", vignette_name = NA)
+```
+

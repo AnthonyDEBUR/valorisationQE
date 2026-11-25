@@ -170,6 +170,19 @@ f_cartographie_concentrations(fond_carte,
 ```
 
   
+
+
+# f_graph_repartition_somme_pesticides
+    
+Cette fonction sert à classer le nombre de prélèvements qui par année vérifie un certain seuil.
+  
+  
+```{r example-f_graph_repartition_somme_pesticides}
+f_graph_repartition_somme_pesticides()
+```
+
+  
+  
   
 
 # importe_ref_pestibase
@@ -424,7 +437,10 @@ percentile_dce_par_station_multi(
 
 
 
+# f_convert_ngl_to_microgl
+    
 
+  
 
 
 

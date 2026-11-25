@@ -8,26 +8,32 @@ Description: Ce package sert à valoriser graphiquement des données qualité
 License: MIT + file LICENSE
 URL: https://github.com/AnthonyDEBUR/valorisationQE
 BugReports: https://github.com/AnthonyDEBUR/valorisationQE/issues
+Depends: 
+    R (>= 3.5)
 Imports: 
+    DBI,
     dplyr,
+    elevatr,
     forcats,
     ggplot2,
     ggrepel,
     ggspatial,
     grid,
     gridExtra,
+    lubridate,
     magrittr,
     maptiles,
     meteo4Vilaine,
     readr,
+    rlang,
     scales,
     sf,
+    stats,
     stringr,
     terra,
     tibble,
     tidyr
 Suggests: 
-    DBI,
     knitr,
     rmarkdown,
     RPostgres,
@@ -36,6 +42,7 @@ Suggests:
 VignetteBuilder: 
     knitr
 Config/fusen/version: 0.7.2
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1
 Encoding: UTF-8
+LazyData: true
 Roxygen: list(markdown = TRUE)

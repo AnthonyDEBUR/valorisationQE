@@ -30,6 +30,9 @@ non pertinents.}
 \item{liste_biocides}{Substances identifiées comme biocides.}
 \item{liste_pesticides}{Ensemble des substances identifiées comme
 pesticides ou métabolites.}
+\item{liste_pesticides_et_metab_pertinents}{Ensemble des substances
+identifiées comme phytos ou biocides ou métabolites pertinents et donc pris en
+compte pour évaluer la conformité du contrôle sanitaire.}
 }
 }
 \description{
