@@ -102,7 +102,8 @@ analyse_fonctions_pesticides <- function(data,
                   subtitle = "% de la concentration totale mesurée",
                   x = "", y = "%") +
     ggplot2::theme_minimal()+
-    ggplot2::theme(axis.text.x = ggplot2::element_text(size = police_axes),
+    ggplot2::theme(plot.title.position = "plot",
+                   axis.text.x = ggplot2::element_text(size = police_axes),
                            axis.text.y = ggplot2::element_text(size = police_axes))
 
   return(g)

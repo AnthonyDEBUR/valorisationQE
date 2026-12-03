@@ -13,22 +13,74 @@ editor_options:
 #' Bilan de réalisation des campagnes de suivi
 #'
 #' Reconstitue les campagnes programmées à partir des tables
-#' opérations et conditions environnementales, puis identifie les
-#' campagnes effectivement réalisées à partir des résultats analytiques.
+#' opérations et conditions environnementales, identifie les campagnes
+#' effectivement réalisées à partir des résultats analytiques, puis
+#' documente les campagnes non réalisées grâce à la situation
+#' hydrologique apparente (paramètre SANDRE 1726).
 #'
-#' @param operations Table des opérations de prélèvement.
-#' @param analyses Table des analyses.
-#' @param cond_env Table des paramètres environnementaux.
-#' @param params_terrain Codes paramètres considérés comme mesures
-#' de terrain uniquement.
+#' @details
+#' \strong{Campagne programmée} : couple station x date présent dans
+#' \code{operations} (\code{DatePrel}) ou dans \code{cond_env}
+#' (\code{DateParEnv}).
+#'
+#' \strong{Campagne réalisée} : couple station x date pour lequel
+#' \code{analyses} contient au moins un résultat sur un paramètre autre
+#' que ceux de \code{params_terrain} (mesures de terrain seules).
+#'
+#' \strong{Situation hydrologique} : lue dans \code{cond_env} pour le
+#' paramètre \code{cd_param_situation} (1726), codes 1 à 6. Les codes
+#' \code{"0"} (Inconnu), les valeurs manquantes et les codes hors
+#' référentiel sont considérés comme non renseignés. Si plusieurs
+#' valeurs existent pour une même station et une même date, la plus
+#' défavorable au prélèvement est retenue (assec, puis trous d'eau, puis
+#' crue, puis basses eaux, etc.), ce qui garantit une seule ligne par
+#' campagne.
+#'
+#' \strong{Motif de non-réalisation} : libellé de la situation
+#' hydrologique retenue ; \code{"Cause non documentée"} si aucune
+#' situation exploitable n'est disponible.
+#'
+#' La colonne \code{contexte_hydrologique} est un regroupement dérivé du
+#' même code (Assec, Ecoulement discontinu, Crue, Etiage, Normal, Hautes
+#' eaux) ; ce n'est pas une source d'information distincte.
+#'
+#' @param operations Table des opérations de prélèvement (colonnes
+#'   \code{CdStationMesureEauxSurface}, \code{DatePrel}).
+#' @param analyses Table des analyses (colonnes
+#'   \code{CdStationMesureEauxSurface}, \code{DatePrel},
+#'   \code{CdParametre}).
+#' @param cond_env Table des paramètres environnementaux (colonnes
+#'   \code{CdStationMesureEauxSurface}, \code{DateParEnv},
+#'   \code{CdParametreEnv}, \code{RsParEnv}).
+#' @param params_terrain Codes paramètres considérés comme mesures de
+#'   terrain uniquement. Un prélèvement qui ne porte que sur ces
+#'   paramètres ne compte pas comme campagne réalisée.
+#' @param cd_param_situation Code SANDRE du paramètre « situation
+#'   hydrologique apparente » dans \code{cond_env}. Par défaut
+#'   \code{"1726"}.
+#' @param cond_env_hydro Table des paramètres environnementaux utilisée
+#'   \emph{uniquement} pour retrouver la situation hydrologique
+#'   (paramètre \code{cd_param_situation}). Elle doit couvrir les mêmes
+#'   stations et la même période que \code{cond_env}, mais peut ne pas
+#'   être filtrée sur le CdRdd : la situation d'une campagne non
+#'   réalisée est parfois saisie sans le CdRdd du réseau suivi. La
+#'   jointure se fait par station et date. Par défaut,
+#'   \code{cond_env_hydro = cond_env}.
 #'
 #' @return Liste contenant :
 #' \itemize{
-#'   \item detail
-#'   \item synthese_generale
-#'   \item synthese_stations
-#'   \item campagnes_non_realisees
-#'   \item synthese_hydrologique
+#'   \item \code{detail} : une ligne par campagne programmée (station,
+#'   date, réalisée ou non, situation et contexte hydrologiques, code,
+#'   prélèvement théoriquement possible, motif de non-réalisation)
+#'   \item \code{synthese_generale} : nombre de campagnes prévues,
+#'   réalisées, non réalisées et taux de réalisation (\%)
+#'   \item \code{synthese_stations} : bilan par station, avec nombre
+#'   d'absences dues à un assec, à des trous d'eau ou à une crue, et
+#'   statut de la station
+#'   \item \code{campagnes_non_realisees} : extrait de \code{detail}
+#'   limité aux campagnes non réalisées
+#'   \item \code{synthese_hydrologique} : répartition (nombre et \%)
+#'   des motifs de non-réalisation
 #' }
 #'
 #' @export
@@ -37,33 +89,34 @@ bilan_realisation_campagnes <- function(
     analyses,
     cond_env,
     params_terrain = c(
-      "1301", # O2 dissous
-      "1311", # saturation O2
+      "1301", # Température
+      "1311", # O2 dissous
+      "1312", # saturation O2
       "1302", # conductivité
       "1303", # pH
-      "1340"  # température
-    )
+      "1340", # NO3
+      "1305", # MES
+      "1350"  # P total
+    ),
+    cd_param_situation = "1726",
+    cd_param_contexte  = NULL   # code du paramètre "contexte hydrologique"
 ) {
 
   #------------------------------------------------------------
   # Campagnes programmées
   #------------------------------------------------------------
 
-  prevues_operations <- operations |>
-    dplyr::transmute(
-      station = CdStationMesureEauxSurface,
-      date = as.Date(DatePrel)
-    )
-
-  prevues_cond_env <- cond_env |>
-    dplyr::transmute(
-      station = CdStationMesureEauxSurface,
-      date = as.Date(DateParEnv)
-    )
-
   campagnes_prevues <- dplyr::bind_rows(
-    prevues_operations,
-    prevues_cond_env
+    operations |>
+      dplyr::transmute(
+        station = CdStationMesureEauxSurface,
+        date = as.Date(DatePrel)
+      ),
+    cond_env |>
+      dplyr::transmute(
+        station = CdStationMesureEauxSurface,
+        date = as.Date(DateParEnv)
+      )
   ) |>
     dplyr::distinct()
 
@@ -72,150 +125,122 @@ bilan_realisation_campagnes <- function(
   #------------------------------------------------------------
 
   campagnes_realisees <- analyses |>
-    dplyr::filter(
-      !CdParametre %in% params_terrain
-    ) |>
+    dplyr::filter(!CdParametre %in% params_terrain) |>
     dplyr::transmute(
       station = CdStationMesureEauxSurface,
       date = as.Date(DatePrel)
     ) |>
     dplyr::distinct() |>
+    dplyr::mutate(realisee = TRUE)
+
+  #------------------------------------------------------------
+  # Hydrologie : choix automatique situation / contexte
+  #------------------------------------------------------------
+
+  niveaux_hydrologiques <- c(
+    "Pas d'eau",
+    "Trous d'eau, flaques",
+    "Basses eaux",
+    "Moyennes eaux",
+    "Lit plein ou presque",
+    "Crue débordante",
+    "Cause non documentée"
+  )
+
+  # Référentiel commun : un code = une situation = un contexte équivalent
+  correspondance_hydro <- tibble::tribble(
+    ~code_hydro, ~situation_hydrologique,  ~contexte_hydrologique,
+    "1",         "Pas d'eau",              "Assec",
+    "2",         "Trous d'eau, flaques",   "Ecoulement discontinu",
+    "3",         "Basses eaux",            "Etiage",
+    "4",         "Moyennes eaux",          "Normal",
+    "5",         "Lit plein ou presque",   "Hautes eaux",
+    "6",         "Crue débordante",        "Crue"
+  ) |>
     dplyr::mutate(
-      realisee = TRUE
+      prelevement_theoriquement_possible = !code_hydro %in% c("1", "2", "6")
     )
 
-  #------------------------------------------------------------
-  # Situation hydrologique apparente
-  # Paramètre SANDRE 1726
-  #------------------------------------------------------------
+  # Extrait un paramètre : un code exploitable par station et date
+  lire_param_hydro <- function(cd_param, nom) {
+    if (is.null(cd_param)) {
+      return(tibble::tibble(
+        station = character(), date = as.Date(character()),
+        !!nom := character()
+      ))
+    }
+    cond_env |>
+      dplyr::filter(CdParametreEnv == cd_param) |>
+      dplyr::transmute(
+        station = CdStationMesureEauxSurface,
+        date    = as.Date(DateParEnv),
+        code    = as.character(RsParEnv)
+      ) |>
+      dplyr::filter(code %in% as.character(1:6)) |>   # exclut "0" et NA
+      dplyr::distinct(station, date, .keep_all = TRUE) |>
+      dplyr::rename(!!nom := code)
+  }
 
-  hydro <- cond_env |>
-    dplyr::filter(
-      CdParametreEnv == "1726"
+  hydro <- dplyr::full_join(
+    lire_param_hydro(cd_param_situation, "code_situation"),
+    lire_param_hydro(cd_param_contexte,  "code_contexte"),
+    by = c("station", "date")
+  ) |>
+    dplyr::mutate(
+      # Situation prioritaire (plus précise), sinon contexte
+      code_hydro   = dplyr::coalesce(code_situation, code_contexte),
+      source_hydro = dplyr::case_when(
+        !is.na(code_situation) ~ "Situation",
+        !is.na(code_contexte)  ~ "Contexte",
+        TRUE                   ~ NA_character_
+      ),
+      incoherence_hydro =
+        !is.na(code_situation) & !is.na(code_contexte) &
+        code_situation != code_contexte
     ) |>
-    dplyr::transmute(
-      station = CdStationMesureEauxSurface,
-      date = as.Date(DateParEnv),
-      code_hydro = as.character(RsParEnv),
-
-      situation_hydrologique =
-        dplyr::case_when(
-          RsParEnv == "0" ~ "Inconnu",
-          RsParEnv == "1" ~ "Pas d'eau",
-          RsParEnv == "2" ~ "Trous d'eau, flaques",
-          RsParEnv == "3" ~ "Basses eaux",
-          RsParEnv == "4" ~ "Moyennes eaux",
-          RsParEnv == "5" ~ "Lit plein ou presque",
-          RsParEnv == "6" ~ "Crue débordante",
-          TRUE ~ "Non renseignée"
-        ),
-
-      contexte_hydrologique =
-        dplyr::case_when(
-          RsParEnv == "1" ~ "Assec",
-          RsParEnv == "2" ~ "Ecoulement discontinu",
-          RsParEnv == "3" ~ "Etiage",
-          RsParEnv == "4" ~ "Normal",
-          RsParEnv == "5" ~ "Hautes eaux",
-          RsParEnv == "6" ~ "Crue",
-          TRUE ~ "Inconnu"
-        ),
-
-      prelevement_theoriquement_possible =
-        dplyr::case_when(
-          RsParEnv %in% c("1", "2", "6") ~ FALSE,
-          TRUE ~ TRUE
-        )
-    ) |>
-    dplyr::distinct()
+    dplyr::select(-code_situation, -code_contexte) |>
+    dplyr::left_join(correspondance_hydro, by = "code_hydro")
 
   #------------------------------------------------------------
   # Assemblage
   #------------------------------------------------------------
 
   detail <- campagnes_prevues |>
-    dplyr::left_join(
-      campagnes_realisees,
-      by = c("station", "date")
-    ) |>
-    dplyr::left_join(
-      hydro,
-      by = c("station", "date")
-    ) |>
+    dplyr::left_join(campagnes_realisees, by = c("station", "date")) |>
+    dplyr::left_join(hydro, by = c("station", "date")) |>
     dplyr::mutate(
-      realisee = tidyr::replace_na(
-        realisee,
-        FALSE
-      ),
-
+      realisee = tidyr::replace_na(realisee, FALSE),
       situation_hydrologique = tidyr::replace_na(
-        situation_hydrologique,
-        "Non renseignée"
+        situation_hydrologique, "Non renseignée"
       ),
-
       contexte_hydrologique = tidyr::replace_na(
-        contexte_hydrologique,
-        "Inconnu"
+        contexte_hydrologique, "Inconnu"
       ),
-
-      prelevement_theoriquement_possible =
-        tidyr::replace_na(
-          prelevement_theoriquement_possible,
-          TRUE
-        ),
-
-      motif_non_realisation =
-        dplyr::case_when(
-
-          realisee ~
-            "Campagne réalisée",
-
-          code_hydro == "1" ~
-            "Pas d'eau",
-
-          code_hydro == "2" ~
-            "Trous d'eau, flaques",
-
-          code_hydro == "6" ~
-            "Crue débordante",
-
-          code_hydro == "3" ~
-            "Basses eaux",
-
-          code_hydro == "4" ~
-            "Moyennes eaux",
-
-          code_hydro == "5" ~
-            "Lit plein ou presque",
-
-          TRUE ~
-            "Cause non documentée"
-        )
+      source_hydro = tidyr::replace_na(source_hydro, "Aucune"),
+      incoherence_hydro = tidyr::replace_na(incoherence_hydro, FALSE),
+      prelevement_theoriquement_possible = tidyr::replace_na(
+        prelevement_theoriquement_possible, TRUE
+      ),
+      motif_non_realisation = dplyr::case_when(
+        realisee                                  ~ "Campagne réalisée",
+        situation_hydrologique != "Non renseignée" ~ situation_hydrologique,
+        TRUE                                      ~ "Cause non documentée"
+      )
     )
 
   #------------------------------------------------------------
   # Synthèse générale
   #------------------------------------------------------------
 
-  nb_prevues <- nrow(detail)
-
-  nb_realisees <- sum(
-    detail$realisee,
-    na.rm = TRUE
-  )
-
+  nb_prevues       <- nrow(detail)
+  nb_realisees     <- sum(detail$realisee, na.rm = TRUE)
   nb_non_realisees <- nb_prevues - nb_realisees
 
-  taux_realisation <- round(
-    100 * nb_realisees / nb_prevues,
-    1
-  )
-
   synthese_generale <- tibble::tibble(
-    campagnes_prevues = nb_prevues,
-    campagnes_realisees = nb_realisees,
+    campagnes_prevues       = nb_prevues,
+    campagnes_realisees     = nb_realisees,
     campagnes_non_realisees = nb_non_realisees,
-    taux_realisation = taux_realisation
+    taux_realisation        = round(100 * nb_realisees / nb_prevues, 1)
   )
 
   #------------------------------------------------------------
@@ -225,125 +250,50 @@ bilan_realisation_campagnes <- function(
   synthese_stations <- detail |>
     dplyr::group_by(station) |>
     dplyr::summarise(
-
-      nb_prevues = dplyr::n(),
-
-      nb_realisees = sum(
-        realisee,
-        na.rm = TRUE
-      ),
-
-      nb_non_realisees = sum(
-        !realisee,
-        na.rm = TRUE
-      ),
-
-      taux_realisation =
-        round(
-          100 * nb_realisees / nb_prevues,
-          1
-        ),
-
-      nb_assec = sum(
-        code_hydro == "1" &
-          !realisee,
-        na.rm = TRUE
-      ),
-
-      nb_trous_eau = sum(
-        code_hydro == "2" &
-          !realisee,
-        na.rm = TRUE
-      ),
-
-      nb_crue = sum(
-        code_hydro == "6" &
-          !realisee,
-        na.rm = TRUE
-      ),
-
+      nb_prevues       = dplyr::n(),
+      nb_realisees     = sum(realisee, na.rm = TRUE),
+      nb_non_realisees = sum(!realisee, na.rm = TRUE),
+      taux_realisation = round(100 * nb_realisees / nb_prevues, 1),
+      nb_assec     = sum(code_hydro == "1" & !realisee, na.rm = TRUE),
+      nb_trous_eau = sum(code_hydro == "2" & !realisee, na.rm = TRUE),
+      nb_crue      = sum(code_hydro == "6" & !realisee, na.rm = TRUE),
       .groups = "drop"
     ) |>
     dplyr::mutate(
-
-      statut_station =
-        dplyr::case_when(
-          taux_realisation == 100 ~
-            "Programme respecté",
-
-          taux_realisation >= 75 ~
-            "Partiellement réalisé",
-
-          TRUE ~
-            "Programme incomplet"
-        )
+      statut_station = dplyr::case_when(
+        taux_realisation == 100 ~ "Programme respecté",
+        taux_realisation >= 75  ~ "Partiellement réalisé",
+        TRUE                    ~ "Programme incomplet"
+      )
     ) |>
-    dplyr::arrange(
-      dplyr::desc(nb_non_realisees)
-    )
+    dplyr::arrange(dplyr::desc(nb_non_realisees))
 
   #------------------------------------------------------------
   # Campagnes non réalisées
   #------------------------------------------------------------
 
   campagnes_non_realisees <- detail |>
-    dplyr::filter(
-      !realisee
-    ) |>
-    dplyr::arrange(
-      date,
-      station
-    )
+    dplyr::filter(!realisee) |>
+    dplyr::arrange(date, station)
 
   #------------------------------------------------------------
   # Synthèse hydrologique des absences
   #------------------------------------------------------------
 
-  niveaux_hydrologiques <- c(
-  "Pas d'eau",
-  "Trous d'eau, flaques",
-  "Basses eaux",
-  "Moyennes eaux",
-  "Lit plein ou presque",
-  "Crue débordante",
-  "Cause non documentée"
-)
-
-  
-synthese_hydrologique <- campagnes_non_realisees |>
-  dplyr::count(
-    motif_non_realisation,
-    name = "n"
-  ) |>
-  dplyr::mutate(
-    pourcentage = round(
-      100 * n / sum(n),
-      0
-    ),
-    motif_non_realisation = factor(
-      motif_non_realisation,
-      levels = c(
-        "Pas d'eau",
-        "Trous d'eau, flaques",
-        "Basses eaux",
-        "Moyennes eaux",
-        "Lit plein ou presque",
-        "Crue débordante",
-        "Cause non documentée"
+  synthese_hydrologique <- campagnes_non_realisees |>
+    dplyr::count(motif_non_realisation, source_hydro, name = "n") |>
+    dplyr::group_by(motif_non_realisation) |>
+    dplyr::summarise(n = sum(n), .groups = "drop") |>
+    dplyr::mutate(
+      pourcentage = round(100 * n / sum(n), 0),
+      motif_non_realisation = factor(
+        motif_non_realisation, levels = niveaux_hydrologiques
       )
+    ) |>
+    dplyr::arrange(motif_non_realisation) |>
+    dplyr::mutate(
+      motif_non_realisation = as.character(motif_non_realisation)
     )
-  ) |>
-  dplyr::arrange(
-    motif_non_realisation
-  ) |>
-  dplyr::mutate(
-    motif_non_realisation =
-      as.character(motif_non_realisation)
-  )
- 
-  #------------------------------------------------------------
-  # Retour
-  #------------------------------------------------------------
 
   list(
     detail = detail,
@@ -352,7 +302,6 @@ synthese_hydrologique <- campagnes_non_realisees |>
     campagnes_non_realisees = campagnes_non_realisees,
     synthese_hydrologique = synthese_hydrologique
   )
-
 }
 ```
   
@@ -456,9 +405,9 @@ f_motifs_non_prelevement <- function(
     synthese_generale$campagnes_realisees,
     " prélèvements réalisées sur ",
     synthese_generale$campagnes_prevues,
-    " prévus (taux de réalisation : ",
+    " prévus\ntaux de réalisation : ",
     synthese_generale$taux_realisation,
-    " %)"
+    " %"
   )
 
   data_plot <- synthese_hydrologique |>
@@ -508,6 +457,7 @@ f_motifs_non_prelevement <- function(
     ) +
     ggplot2::theme_minimal(base_size = 12) +
     ggplot2::theme(
+      plot.title.position = "plot",
       panel.grid.major.y = ggplot2::element_blank(),
       panel.grid.minor = ggplot2::element_blank(),
       plot.title = ggplot2::element_text(

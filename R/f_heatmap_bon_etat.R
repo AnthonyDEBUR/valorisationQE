@@ -69,7 +69,7 @@ f_heatmap_bon_etat <- function(
     afficher_texte = TRUE,
     afficher_effectifs = FALSE,
     nb_decimales = 0,
-    couleurs_gradient = c("#d73027", "#fee08b", "#1a9850"),
+    couleurs_gradient = c("#54278f",  "#9e9ac8",  "#f2f0f7"),
     couleur_na = "grey90",
     titre = "Part d'état Bon ou Très bon par paramètre et par année",
     sous_titre = NULL,
@@ -134,15 +134,21 @@ f_heatmap_bon_etat <- function(
         is.na(pct_bon),
         "",
         paste0(formatC(round(pct_bon, nb_decimales), format = "f", digits = nb_decimales), "%")
-      ),
+      )
+    )
+
+  texte_avec_eff <- if (isTRUE(afficher_effectifs)) {
+    paste0(df_resume$pct_label, "\n(", df_resume$n_bon, "/", df_resume$n_total, ")")
+  } else {
+    df_resume$pct_label
+  }
+
+  df_resume <- df_resume |>
+    dplyr::mutate(
       etiquette = dplyr::if_else(
         is.na(pct_bon) | !isTRUE(afficher_texte),
         "",
-        dplyr::if_else(
-          isTRUE(afficher_effectifs),
-          paste0(pct_label, "\n(", n_bon, "/", n_total, ")"),
-          pct_label
-        )
+        texte_avec_eff
       )
     )
 
@@ -157,7 +163,7 @@ f_heatmap_bon_etat <- function(
     ggplot2::labs(
       title = titre,
       subtitle = sous_titre,
-      x = col_annee,
+      x = NULL,
       y = NULL
     ) +
     ggplot2::theme_minimal() +

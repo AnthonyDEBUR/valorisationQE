@@ -439,6 +439,6 @@ f_heatmap_bon_etat(
   afficher_effectifs = TRUE,
   nb_decimales = 0,
   titre = "Part d'état Bon ou Très bon par paramètre et par année",
-  sous_titre = "Toutes lignes de bilan_parametres (sans filtrage)"
+  sous_titre = NULL
 )
 

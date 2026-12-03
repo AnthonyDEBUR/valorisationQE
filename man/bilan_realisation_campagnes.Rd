@@ -8,31 +8,87 @@ bilan_realisation_campagnes(
   operations,
   analyses,
   cond_env,
-  params_terrain = c("1301", "1311", "1302", "1303", "1340")
+  params_terrain = c("1301", "1311", "1312", "1302", "1303", "1340", "1305", "1350"),
+  cd_param_situation = "1726",
+  cd_param_contexte = NULL
 )
 }
 \arguments{
-\item{operations}{Table des opérations de prélèvement.}
+\item{operations}{Table des opérations de prélèvement (colonnes
+\code{CdStationMesureEauxSurface}, \code{DatePrel}).}
 
-\item{analyses}{Table des analyses.}
+\item{analyses}{Table des analyses (colonnes
+\code{CdStationMesureEauxSurface}, \code{DatePrel},
+\code{CdParametre}).}
 
-\item{cond_env}{Table des paramètres environnementaux.}
+\item{cond_env}{Table des paramètres environnementaux (colonnes
+\code{CdStationMesureEauxSurface}, \code{DateParEnv},
+\code{CdParametreEnv}, \code{RsParEnv}).}
 
-\item{params_terrain}{Codes paramètres considérés comme mesures
-de terrain uniquement.}
+\item{params_terrain}{Codes paramètres considérés comme mesures de
+terrain uniquement. Un prélèvement qui ne porte que sur ces
+paramètres ne compte pas comme campagne réalisée.}
+
+\item{cd_param_situation}{Code SANDRE du paramètre « situation
+hydrologique apparente » dans \code{cond_env}. Par défaut
+\code{"1726"}.}
+
+\item{cond_env_hydro}{Table des paramètres environnementaux utilisée
+\emph{uniquement} pour retrouver la situation hydrologique
+(paramètre \code{cd_param_situation}). Elle doit couvrir les mêmes
+stations et la même période que \code{cond_env}, mais peut ne pas
+être filtrée sur le CdRdd : la situation d'une campagne non
+réalisée est parfois saisie sans le CdRdd du réseau suivi. La
+jointure se fait par station et date. Par défaut,
+\code{cond_env_hydro = cond_env}.}
 }
 \value{
 Liste contenant :
 \itemize{
-\item detail
-\item synthese_generale
-\item synthese_stations
-\item campagnes_non_realisees
-\item synthese_hydrologique
+\item \code{detail} : une ligne par campagne programmée (station,
+date, réalisée ou non, situation et contexte hydrologiques, code,
+prélèvement théoriquement possible, motif de non-réalisation)
+\item \code{synthese_generale} : nombre de campagnes prévues,
+réalisées, non réalisées et taux de réalisation (\\%)
+\item \code{synthese_stations} : bilan par station, avec nombre
+d'absences dues à un assec, à des trous d'eau ou à une crue, et
+statut de la station
+\item \code{campagnes_non_realisees} : extrait de \code{detail}
+limité aux campagnes non réalisées
+\item \code{synthese_hydrologique} : répartition (nombre et \\%)
+des motifs de non-réalisation
 }
 }
 \description{
 Reconstitue les campagnes programmées à partir des tables
-opérations et conditions environnementales, puis identifie les
-campagnes effectivement réalisées à partir des résultats analytiques.
+opérations et conditions environnementales, identifie les campagnes
+effectivement réalisées à partir des résultats analytiques, puis
+documente les campagnes non réalisées grâce à la situation
+hydrologique apparente (paramètre SANDRE 1726).
+}
+\details{
+\strong{Campagne programmée} : couple station x date présent dans
+\code{operations} (\code{DatePrel}) ou dans \code{cond_env}
+(\code{DateParEnv}).
+
+\strong{Campagne réalisée} : couple station x date pour lequel
+\code{analyses} contient au moins un résultat sur un paramètre autre
+que ceux de \code{params_terrain} (mesures de terrain seules).
+
+\strong{Situation hydrologique} : lue dans \code{cond_env} pour le
+paramètre \code{cd_param_situation} (1726), codes 1 à 6. Les codes
+\code{"0"} (Inconnu), les valeurs manquantes et les codes hors
+référentiel sont considérés comme non renseignés. Si plusieurs
+valeurs existent pour une même station et une même date, la plus
+défavorable au prélèvement est retenue (assec, puis trous d'eau, puis
+crue, puis basses eaux, etc.), ce qui garantit une seule ligne par
+campagne.
+
+\strong{Motif de non-réalisation} : libellé de la situation
+hydrologique retenue ; \code{"Cause non documentée"} si aucune
+situation exploitable n'est disponible.
+
+La colonne \code{contexte_hydrologique} est un regroupement dérivé du
+même code (Assec, Ecoulement discontinu, Crue, Etiage, Normal, Hautes
+eaux) ; ce n'est pas une source d'information distincte.
 }

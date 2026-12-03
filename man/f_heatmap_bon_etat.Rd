@@ -15,7 +15,7 @@ f_heatmap_bon_etat(
   afficher_texte = TRUE,
   afficher_effectifs = FALSE,
   nb_decimales = 0,
-  couleurs_gradient = c("#d73027", "#fee08b", "#1a9850"),
+  couleurs_gradient = c("#54278f", "#9e9ac8", "#f2f0f7"),
   couleur_na = "grey90",
   titre = "Part d'état Bon ou Très bon par paramètre et par année",
   sous_titre = NULL,

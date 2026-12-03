@@ -22,7 +22,7 @@ zonageNO3 <- sf::st_read("data-raw/zonage_no3_sage2015.gpkg", quiet = TRUE) |>
   sf::st_make_valid()
 
 objectifs<-data.frame(zone=c(1,2,3),
-                      objectif=c(40,40,35))
+                      objectif=c(35,40,40))
 
 zonageNO3<-left_join(zonageNO3,
                      objectifs,

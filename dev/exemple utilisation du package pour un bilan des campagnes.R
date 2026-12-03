@@ -19,7 +19,7 @@ str(cond_env_Eaux_Vilaine2)
 str(operations_Eaux_Vilaine2)
 
 # on se limite aux analyses produites par l'unité et sur la période considérée
-annee_bilan<-c(2025,2026)
+annee_bilan<-c(2026)
 cdrdd="0400003185" # code Rdd UGVA
 
 library(dplyr)
@@ -39,10 +39,11 @@ analyses_Eaux_Vilaine2_bilan <- analyses_Eaux_Vilaine2 %>%
 
 # Conditions environnementales
 cond_env_Eaux_Vilaine2_bilan <- cond_env_Eaux_Vilaine2 %>%
-  filter(
-    year(as.Date(DateParEnv)) %in% annee_bilan,
-    str_detect(CdRdd, motif_rdd)
-  )
+   filter(
+     year(as.Date(DateParEnv)) %in% annee_bilan,
+     str_detect(CdRdd, motif_rdd)
+   )
+
 
 # Opérations de prélèvement
 operations_Eaux_Vilaine2_bilan <- operations_Eaux_Vilaine2 %>%
@@ -128,9 +129,9 @@ stations_sf<-bind_rows(stations_sf, stations_sf_hors_UGVA)
 ##### Bilan de la réalisation des campagnes #####
 
 bilan <- bilan_realisation_campagnes(
-  operations = operations_Eaux_Vilaine2_bilan,
-  analyses = analyses_Eaux_Vilaine2_bilan,
-  cond_env = cond_env_Eaux_Vilaine2_bilan
+  operations     = operations_Eaux_Vilaine2_bilan,
+  analyses       = analyses_Eaux_Vilaine2_bilan,
+  cond_env       = cond_env_Eaux_Vilaine2_bilan
 )
 
 bilan$synthese_generale

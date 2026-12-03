@@ -96,9 +96,9 @@ f_motifs_non_prelevement <- function(
     synthese_generale$campagnes_realisees,
     " prélèvements réalisées sur ",
     synthese_generale$campagnes_prevues,
-    " prévus (taux de réalisation : ",
+    " prévus\ntaux de réalisation : ",
     synthese_generale$taux_realisation,
-    " %)"
+    " %"
   )
 
   data_plot <- synthese_hydrologique |>
@@ -148,6 +148,7 @@ f_motifs_non_prelevement <- function(
     ) +
     ggplot2::theme_minimal(base_size = 12) +
     ggplot2::theme(
+      plot.title.position = "plot",
       panel.grid.major.y = ggplot2::element_blank(),
       panel.grid.minor = ggplot2::element_blank(),
       plot.title = ggplot2::element_text(

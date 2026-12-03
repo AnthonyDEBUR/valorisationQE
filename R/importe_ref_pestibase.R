@@ -133,11 +133,16 @@ new_ref_oeb<- tryCatch(
 id_metabolites <- unlist(stringr::str_split(new_ref_oeb$has_metabolite, "\\|"))
 id_metabolites <- id_metabolites <- gsub(" ", "", id_metabolites)
 
-new_ref_oeb<-
-  new_ref_oeb%>%
-  dplyr::mutate(function_finale=ifelse(is.na(function_finale) & id%in%id_metabolites, 
-                                   "métabolite",
-                                   function_finale))
+
+new_ref_oeb <- new_ref_oeb %>%
+  dplyr::mutate(
+    function_finale = dplyr::case_when(
+      is.na(function_finale) & id %in% id_metabolites ~ "métabolite",
+      function_finale %in% c("Régulateur", "Régulateurs de croissance") ~ "Régulateur de croissance",
+      TRUE ~ function_finale
+    )
+  )
+
 
 # Ajout d'une colonne qui distingue métabolite pertinent et non pertinent
 

@@ -12,13 +12,13 @@ analyses_Eaux_Vilaine2 <- readRDS("~/R_Anthony/Naiades/bdd_locale/analyses_Eaux_
 
 # on se limite aux analyses produites sur les stations suivies par l'unité
 # (tous producteurs confondus) et sur la période considérée
-nom_territoire<-"UGVE"
+nom_territoire<-"GBO"
 annee_bilan<-c(seq(year(Sys.Date())-5,year(Sys.Date())))
 tableau_CdRdd_UG<-data.frame(UG=c("UGVA",
                                   "UGVE",
                                   "UGVO",
                                   "SCDI",
-                                  rep("GBO",9),
+                                  rep("GBO",10),
                                   "EPB"),
                              cdrdd=c("0400003185",
                                      "0400003223",
@@ -33,6 +33,7 @@ tableau_CdRdd_UG<-data.frame(UG=c("UGVA",
                                      "0400000137",
                                      "0400000161",
                                      "0400000166",
+                                     "0400000310",
                                      "0400003279"))
 
 
